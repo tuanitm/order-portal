@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { searchCustomersForAdmin, getCustomerForAdmin, getCustomerDetail } from "@/lib/adminOrderCreate";
-import { searchArItems, getDepartments, getVatGroups, previewArTemplates, getRebates, arBrandOptions } from "@/lib/arInvoice/service";
+import { searchArItems, getDepartments, getVatGroups, previewArTemplates, getRebates, arBrandOptions, ArError } from "@/lib/arInvoice/service";
 import { getCompanyId } from "@/lib/config";
 import { queryOne } from "@/lib/db/connection";
 import { arErrorResponse } from "../respond";
@@ -32,7 +32,13 @@ export async function GET(request: NextRequest) {
       const c = await getCustomerForAdmin(guard.session, sp.get("rebates") ?? "");
       if (!c) return NextResponse.json({ error: "Customer not found" }, { status: 404 });
       const doc = Number(sp.get("doc")) || null;
-      return NextResponse.json({ rebates: await getRebates(c.sap_card_code, undefined, doc) });
+      try {
+        return NextResponse.json({ rebates: await getRebates(c.sap_card_code, undefined, doc) });
+      } catch (e) {
+        // No HANA grant on the Rebates table in this SAP DB: the form still works, without the rebate picker.
+        if (e instanceof ArError && e.code === "hana_grant_rebates") return NextResponse.json({ rebates: [], warning: e.message });
+        throw e;
+      }
     }
     if (sp.has("items")) return NextResponse.json({ items: await searchArItems(guard.session, sp.get("items") ?? "", undefined, sp.get("brand")) });
     const me = await queryOne<{ sap_user_code: string | null; department_code: string | null }>(

@@ -137,6 +137,8 @@ export default function ArInvoicePage() {
   const [preview, setPreview] = useState<Preview[] | null>(null);
   const [remarks, setRemarks] = useState("");
   const [rebates, setRebates] = useState<Rebate[] | null>(null);
+  /** Why the rebates couldn't be read (e.g. no HANA grant on SAP's Rebates table). */
+  const [rebateWarning, setRebateWarning] = useState("");
   const [rebateSel, setRebateSel] = useState<Set<number>>(new Set());
 
   useEffect(() => {
@@ -220,7 +222,8 @@ export default function ArInvoicePage() {
     if (!editable || !cardCode) { setRebates(null); return; }
     setRebateSel(new Set());
     fetch(`/api/admin/ar-invoices/lookups?rebates=${encodeURIComponent(cardCode)}${isNew ? "" : `&doc=${id}`}`)
-      .then((r) => r.json()).then((j) => setRebates(j.rebates ?? [])).catch(() => setRebates([]));
+      .then((r) => r.json()).then((j) => { setRebates(j.rebates ?? []); setRebateWarning(j.warning || (j.rebates ? "" : j.error || "")); })
+      .catch(() => { setRebates([]); setRebateWarning("Couldn't load the customer's rebates from SAP"); });
   }, [editable, cardCode, id, isNew]);
   const addRebates = async () => {
     const picked = (rebates ?? []).filter((r) => rebateSel.has(r.docEntry));
@@ -454,7 +457,8 @@ export default function ArInvoicePage() {
               </div>
               <button type="button" style={btn("primary", rebateSel.size === 0)} disabled={rebateSel.size === 0} onClick={addRebates}>+ Add {rebateSel.size || ""} as lines</button>
             </div>
-            {rebates.length === 0 ? <div style={{ padding: "0.9rem 1rem", fontSize: "0.8rem", color: "var(--text-tertiary)" }}>No open rebate for this customer in SAP.</div> : (
+            {rebateWarning ? <div style={{ padding: "0.9rem 1rem", fontSize: "0.8rem", color: "#92400E", background: "#FFFBEB" }}>⚠ {rebateWarning}</div>
+              : rebates.length === 0 ? <div style={{ padding: "0.9rem 1rem", fontSize: "0.8rem", color: "var(--text-tertiary)" }}>No open rebate for this customer in SAP.</div> : (
               <div style={{ maxHeight: 260, overflowY: "auto" }}>
                 <table style={styles.table}>
                   <thead><tr>{["", "Rebate", "Program", "Amount", "Valid", "Created by", ""].map((x, i) => <th key={i} style={{ ...th, textAlign: i === 3 ? "right" : "left" }}>{x}</th>)}</tr></thead>

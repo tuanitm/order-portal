@@ -485,8 +485,28 @@ function rebateKind(name: string) {
  * history: what this customer (else anyone) last used for the same brand +
  * kind (month-end / quarter / in-month / special), with the new period.
  */
+/** HANA "insufficient privilege" — the read-only HANA user has no SELECT on a table in this SAP DB. */
+export const isHanaPrivilegeError = (e: unknown) => /insufficient privilege/i.test(e instanceof Error ? e.message : String(e));
+
+/** Thrown when SAP Rebates (@SAL_GE_RBT_H) can't be read in this SAP company DB. */
+export function rebateGrantError(): ArError {
+  return new ArError(
+    `SAP Rebates can't be read: the HANA user has no SELECT permission on "${getHanaSchema()}"."@SAL_GE_RBT_H" — ask the SAP / HANA admin to grant it to IMV_REPORT_RO`,
+    503, "hana_grant_rebates"
+  );
+}
+
 export async function getRebates(cardCode: string, only?: number[], exceptDocId: number | null = null): Promise<ArRebate[]> {
   if (only && only.length === 0) return [];
+  try {
+    return await readRebates(cardCode, only, exceptDocId);
+  } catch (e) {
+    if (isHanaPrivilegeError(e)) throw rebateGrantError();
+    throw e;
+  }
+}
+
+async function readRebates(cardCode: string, only: number[] | undefined, exceptDocId: number | null): Promise<ArRebate[]> {
   const s = S();
   const rows = await queryHana<Record<string, unknown>>(
     `SELECT R."DocEntry", R."U_RBTCode", R."U_RBTName", R."U_PlanAmt", TO_VARCHAR(R."U_ValidFrom", 'YYYY-MM-DD') AS "VF", TO_VARCHAR(R."U_ValidTo", 'YYYY-MM-DD') AS "VT", R."Creator",
