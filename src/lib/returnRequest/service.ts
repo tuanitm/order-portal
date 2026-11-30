@@ -297,9 +297,10 @@ async function alreadyReturned(refs: { docEntry: number; lineNum: number }[], ex
   const rows = await query<{ base_doc_entry: number; base_line_num: number; q: number }[]>(
     `SELECT l.base_doc_entry, l.base_line_num, SUM(l.quantity) AS q
        FROM return_request_lines l JOIN return_requests r ON r.company_id = l.company_id AND r.id = l.return_request_id
-      WHERE l.company_id = ? AND r.status <> 'cancelled' AND r.id <> ? AND l.base_doc_entry IN (?)
+      WHERE l.company_id = ? AND r.status <> 'cancelled' AND r.id <> ? AND l.base_doc_entry IN (${entries.map(() => "?").join(",")})
       GROUP BY l.base_doc_entry, l.base_line_num`,
-    [getCompanyId(), exceptId ?? 0, entries]
+    // Prepared statements don't expand an array into IN (?) — one placeholder per value.
+    [getCompanyId(), exceptId ?? 0, ...entries]
   ).catch((e) => {
     // Before scripts/migrate_return_requests.mjs has run nothing has been returned yet.
     if ((e as { code?: string })?.code === "ER_NO_SUCH_TABLE") return [];
@@ -753,7 +754,6 @@ async function buildSapPayload(session: AdminSession, doc: ReturnRequestRow, lin
         U_BaseRef: l.base_doc_no || undefined,
         U_BaseLine: l.base_line_num ?? undefined,
         U_INVDesc: l.item_name || undefined,
-        FreeText: l.line_notes || undefined,
       };
     }),
   };

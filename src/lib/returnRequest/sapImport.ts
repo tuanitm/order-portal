@@ -60,14 +60,14 @@ async function run(): Promise<{ imported: number; updated: number }> {
 
   const entries = heads.map((h) => num(h.DocEntry));
   const have = new Map((await query<{ id: number; sap_doc_entry: number; source: string; sap_version: string | null }[]>(
-    `SELECT id, sap_doc_entry, source, sap_version FROM return_requests WHERE company_id = ? AND sap_db = ? AND sap_doc_entry IN (?)`, [companyId, sapDb, entries]
+    `SELECT id, sap_doc_entry, source, sap_version FROM return_requests WHERE company_id = ? AND sap_db = ? AND sap_doc_entry IN (${entries.map(() => "?").join(",")})`, [companyId, sapDb, ...entries]
   )).map((r) => [Number(r.sap_doc_entry), r]));
   const todo = heads.filter((h) => have.get(num(h.DocEntry))?.sap_version !== version(h));
   if (!todo.length) return { imported: 0, updated: 0 };
 
   const todoEntries = todo.map((h) => num(h.DocEntry));
   const lines = await queryHana<Record<string, unknown>>(
-    `SELECT L."DocEntry", L."LineNum", L."ItemCode", L."Dscription", L."unitMsr", L."Quantity", L."Price", L."VatGroup", L."LineTotal", L."FreeText",
+    `SELECT L."DocEntry", L."LineNum", L."ItemCode", L."Dscription", L."unitMsr", L."Quantity", L."Price", L."VatGroup", L."LineTotal",
             L."U_Reason", L."U_BaseRef", L."U_BaseLine", L."OcrCode", L."WhsCode"
        FROM ${s}."RRR1" L WHERE L."DocEntry" IN (${todoEntries.join(",")}) ORDER BY L."DocEntry", L."VisOrder", L."LineNum"`
   );
@@ -144,7 +144,7 @@ async function run(): Promise<{ imported: number; updated: number }> {
              base_doc_entry, base_doc_num, base_doc_no, base_num_at_card, base_inv_seri, base_doc_date, base_line_num, base_qty, base_price, base_net_price)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [companyId, id, i + 1, String(l.ItemCode ?? ""), cut(l.Dscription, 200), cut(l.unitMsr, 50), num(l.Quantity), num(l.Price), cut(l.VatGroup, 10),
-            num(l.LineTotal), cut(l.FreeText, 254), cut(l.U_Reason, 20),
+            num(l.LineTotal), null, cut(l.U_Reason, 20),
             // Only a line that really points at an invoice line is linked (counts against "returnable").
             il ? num(inv!.DocEntry) : null, inv ? num(inv.DocNum) : null, cut(l.U_BaseRef, 30), inv ? cut(inv.NumAtCard, 100) : null, inv ? cut(inv.U_InvSeri, 20) : null,
             inv ? day(inv.DocDate) : null, il ? baseLine : null, il ? num(il.Quantity) : null, il ? num(il.PriceBefDi) || num(il.Price) : null, null]
