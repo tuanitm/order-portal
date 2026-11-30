@@ -11,6 +11,7 @@ import { audited, logAuditEvent } from "@/lib/auditLog";
 import { getCustomerForAdmin } from "@/lib/adminOrderCreate";
 import { loadOrderForEdit, fullEditLock, orderBrandOf, staffEditPricer, saveOrderEdit, editNote, OrderEditError, type OrderEditInput } from "@/lib/orderEdit";
 import { postOrderMessage } from "@/lib/orderMessages";
+import { cleanStaffEmail } from "@/lib/customerContact";
 
 interface EditBody {
   warehouse?: string;
@@ -19,6 +20,7 @@ interface EditBody {
   supervisor?: string | null;
   remark?: string | null;
   contactPhone?: string | null;
+  contactEmail?: string | null;
   /** New quantity of buy lines (gift lines follow their buy line's promotion ratio). */
   lines?: { lineId: number; qty: number }[];
 }
@@ -26,7 +28,7 @@ interface EditBody {
 /**
  * PATCH /api/admin/orders/[id]/edit — "Edit order" on the order page
  * (Admin, Accountant, System Admin). Changes the header (warehouse,
- * bill-to / ship-to, Sales Supervisor, remark, phone) and the quantities of
+ * bill-to / ship-to, Sales Supervisor, remark, phone, email) and the quantities of
  * existing lines; the customer stays the same and no items are added or
  * removed. A staff edit is final: changed quantities need no customer
  * Accept/Reject. Prices and discounts are recalculated by the totals helper;
@@ -115,6 +117,11 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
   }
   if (body.remark !== undefined) set("remark", String(body.remark ?? "").trim().slice(0, 1000) || null);
   if (body.contactPhone !== undefined) set("contact_phone", String(body.contactPhone ?? "").trim().slice(0, 50));
+  if (body.contactEmail !== undefined) {
+    const email = cleanStaffEmail(body.contactEmail);
+    if (!email.ok) return NextResponse.json({ error: email.error }, { status: 400 });
+    set("contact_email", email.value);
+  }
 
   // ── Quantities ──
   const lineEdits = Array.isArray(body.lines) ? body.lines : [];
@@ -169,7 +176,7 @@ export const PATCH = audited({ action: "order_edit", entityType: "order", entity
  * PUT /api/admin/orders/[id]/edit — full Order Edit while the order is not
  * yet in SAP (see lib/orderEdit.ts): header + lines (add / remove / change
  * SKU, quantity, program), every line re-priced with today's setup.
- * Body: { warehouse, billTo, shipTo, supervisor, remark, contactPhone, lines: [{ sapItemCode, quantity, promotionCode, giveawayKey }] }.
+ * Body: { warehouse, billTo, shipTo, supervisor, remark, contactPhone, contactEmail, lines: [{ sapItemCode, quantity, promotionCode, giveawayKey }] }.
  * Any staff role with Orders, for orders within their data permissions (Sales too).
  */
 async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {

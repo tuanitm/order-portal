@@ -74,8 +74,9 @@ export default function CheckoutPage() {
         const user = data?.user;
         if (!user) return;
         if (user.sapCardName || user.fullName) setCustomerName(user.sapCardName || user.fullName);
-        if (user.email) setContactEmail(user.email);
-        // BP master phone first; if the BP has none, fall back to the portal user's own phone.
+        // Customer master (customers.phone / customers.email, from SAP) first; if the
+        // customer has none, fall back to the portal login's own phone / email.
+        if (user.bpEmail || user.email) setContactEmail(user.bpEmail || user.email);
         if (user.bpPhone || user.phone) setContactPhone(user.bpPhone || user.phone);
       })
       .catch(() => {
@@ -239,8 +240,6 @@ export default function CheckoutPage() {
         body: JSON.stringify({
           billToCode,
           shipToCode,
-          contactPhone,
-          contactEmail,
           remark,
           language: locale,
           lines: orderLines.map((line) => ({
@@ -402,19 +401,20 @@ export default function CheckoutPage() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
                 <div className="input-group">
                   <label className="input-label" htmlFor="contactPhone">
-                    {t("checkout.contactPhone")} *
+                    {t("checkout.contactPhone")}
                   </label>
-                  <input type="tel" className="input" id="contactPhone" value={contactPhone}
-                    onChange={(e) => setContactPhone(e.target.value)} required placeholder="0901234567" />
+                  <input type="tel" className="input" id="contactPhone" value={contactPhone} readOnly aria-readonly="true"
+                    style={{ background: "var(--bg-secondary, #F8FAFC)", cursor: "default" }} placeholder="—" />
                 </div>
                 <div className="input-group">
                   <label className="input-label" htmlFor="contactEmail">
                     {t("checkout.contactEmail")}
                   </label>
-                  <input type="email" className="input" id="contactEmail" value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)} placeholder="email@example.com" />
+                  <input type="email" className="input" id="contactEmail" value={contactEmail} readOnly aria-readonly="true"
+                    style={{ background: "var(--bg-secondary, #F8FAFC)", cursor: "default" }} placeholder="—" />
                 </div>
               </div>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-tertiary)", marginTop: "-0.5rem" }}>{t("checkout.contactLockedHint")}</div>
 
               <div className="input-group">
                 <label className="input-label" htmlFor="remark">{t("checkout.remark")}</label>

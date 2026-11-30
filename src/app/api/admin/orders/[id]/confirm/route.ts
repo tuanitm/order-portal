@@ -726,6 +726,31 @@ async function POSTHandler(
   const sortFieldPrefix = (index: number, baseItemCode: string) =>
     `${orderNumber}_${String(index).padStart(4, "0")}_${baseItemCode}`;
 
+  /**
+   * UnitPrice / DiscountPercent for an item line. SAP keeps prices with 0
+   * decimals and percentages with 4 (OADM PriceDec 0, PercentDec 4): with a
+   * Period Discount like 147,222 − 20.0003 % SAP's net price is 117,777.158 —
+   * Price shows 117,777 but LineTotal is built from the unrounded price, so
+   * Quantity × Price − LineTotal grows with the quantity (≈19 VND at 120 pcs).
+   * IMV's SAP rule 131001720 ("Quantity * Price mismatch Line Total") refuses a
+   * line past a few VND (the largest gap SAP holds is 5). Past
+   * MAX_LINE_TOTAL_GAP the line is sent the way SAP users enter it: UnitPrice
+   * = the net period-discount price, no DiscountPercent — same amount, no gap.
+   */
+  const MAX_LINE_TOTAL_GAP = 2;
+  function inventoryLinePrice(l: typeof lines[number]): { unitPrice: number; discountPercent: number | undefined } {
+    const pd = periodDiscountByItem.get(l.sap_item_code);
+    const base = pd?.basePrice ?? Number(l.base_unit_price);
+    const pct = pd?.discountPercent;
+    if (!pd || !pct) return { unitPrice: base, discountPercent: pct };
+    const pct4 = Math.round(pct * 10000) / 10000; // as SAP stores it
+    const raw = base * (1 - pct4 / 100);
+    const qty = Number(l.confirm_qty);
+    const gap = Math.abs(Math.round(qty * raw) - qty * Math.round(raw));
+    if (gap <= MAX_LINE_TOTAL_GAP) return { unitPrice: base, discountPercent: pct };
+    return { unitPrice: Math.round(raw), discountPercent: undefined };
+  }
+
   // One real inventory line. Fields NOT set here (U_PM_BaseItem, U_PM_Type,
   // U_PM_HavingSetupPrrt, U_CTKM, U_CTKM_NAME, U_PM_FreeQty,
   // U_PM_DiscPercent, U_PM_DiscAmount, U_PM_DiscPrice, U_PM_PriceBefFix,
@@ -734,19 +759,21 @@ async function POSTHandler(
   // inventory line, only the synthetic/free lines below carry them.
   function buildInventoryLine(l: typeof lines[number]) {
     const meta = lineMetaById.get(l.id)!;
+    const price = inventoryLinePrice(l);
     return {
       ItemCode: l.sap_item_code,
       // confirm_qty, NOT the originally-ordered quantity — defaults to it,
       // but the admin may have lowered it on the Order Review page
       // (insufficient live stock, shelf-life gate, ...) before confirming.
       Quantity: l.confirm_qty,
-      // UnitPrice is always the PRE-discount channel price — not the net
-      // unit_price (which already has contract/promo discounts folded
-      // in for the customer-facing price shown at checkout). When this
-      // item has an active Period Discount, DiscountPercent is set
-      // alongside it and SAP computes the net Price/LineTotal itself.
-      UnitPrice: periodDiscountByItem.get(l.sap_item_code)?.basePrice ?? Number(l.base_unit_price),
-      DiscountPercent: periodDiscountByItem.get(l.sap_item_code)?.discountPercent,
+      // UnitPrice is the PRE-discount channel price — not the net unit_price
+      // (which already has contract/promo discounts folded in for the
+      // customer-facing price shown at checkout). When this item has an
+      // active Period Discount, DiscountPercent is set alongside it and SAP
+      // computes the net Price/LineTotal itself — except where that would
+      // break IMV's "Quantity * Price = Line Total" check (see inventoryLinePrice).
+      UnitPrice: price.unitPrice,
+      DiscountPercent: price.discountPercent,
       WarehouseCode: warehouseCode,
       ShipDate: vnToday,
       // Distribution Rule dimension 1 (Brand) — from the item itself.

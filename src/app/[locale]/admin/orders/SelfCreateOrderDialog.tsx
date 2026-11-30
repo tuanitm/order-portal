@@ -68,6 +68,7 @@ export interface DuplicateSource {
   remark: string | null;
   /** Edit mode: the order's contact phone. */
   contactPhone?: string | null;
+  contactEmail?: string | null;
   /** Buy lines only — gift lines are rebuilt from giveawayKey. */
   lines: { sapItemCode: string; quantity: number; promotionCode: string | null; giveawayKey: string | null }[];
 }
@@ -340,6 +341,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   const [remark, setRemark] = useState("");
   // Edit mode: the order's contact phone, and the header section (collapsed by default so the lines get the room).
   const [contactPhone, setContactPhone] = useState(initial?.contactPhone ?? "");
+  const [contactEmail, setContactEmail] = useState(initial?.contactEmail ?? "");
   const [headerOpen, setHeaderOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ text: string; problems?: string[] } | null>(null);
@@ -689,7 +691,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
       const payload = {
         customer: detail.customer.sap_card_code, warehouse, billTo: billTo || null, shipTo: shipTo || null,
         supervisor: supervisor || null, remark,
-        ...(editOrder ? { contactPhone } : {}),
+        ...(editOrder ? { contactPhone, contactEmail: contactEmail.trim() || null } : {}),
         lines: lines.map((l) => ({ sapItemCode: l.product.sapItemCode, quantity: l.qty, promotionCode: l.promotionCode, giveawayKey: l.giveawayKey })),
       };
       if (editOrder) {
@@ -916,6 +918,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                   <div style={{ width: 250 }}>
                     <span style={label}>Phone number *</span>
                     <input style={{ ...field, borderColor: contactPhone.trim() ? undefined : "#F87171" }} value={contactPhone} maxLength={50} onChange={(e) => setContactPhone(e.target.value)} />
+                  </div>
+                  <div style={{ width: 280 }}>
+                    <span style={label}>Email</span>
+                    <input type="email" style={field} value={contactEmail} maxLength={255} placeholder="name@example.com" onChange={(e) => setContactEmail(e.target.value)} />
                   </div>
                 </div>
               )}

@@ -14,6 +14,7 @@ export interface EditableOrder {
   ship_to_code: string | null;
   supervisor_code: string | null;
   contact_phone: string | null;
+  contact_email?: string | null;
   remark: string | null;
 }
 export interface EditableLine {
@@ -63,6 +64,8 @@ export default function EditOrderDialog({
   const [shipTo, setShipTo] = useState(order.ship_to_code ?? "");
   const [supervisor, setSupervisor] = useState(order.supervisor_code ?? "");
   const [phone, setPhone] = useState(order.contact_phone ?? "");
+  // Phone / email: only staff change them (the customer can't) — Admin, Accountant, System Admin.
+  const [email, setEmail] = useState(order.contact_email ?? "");
   const [remark, setRemark] = useState(order.remark ?? "");
   const [qty, setQty] = useState<Record<number, string>>(() =>
     Object.fromEntries(lines.filter((l) => !l.is_gift_line).map((l) => [l.id, String(l.confirm_qty)]))
@@ -95,6 +98,7 @@ export default function EditOrderDialog({
     if (shipTo !== (order.ship_to_code ?? "")) body.shipTo = shipTo || null;
     if (supervisor !== (order.supervisor_code ?? "")) body.supervisor = supervisor || null;
     if (phone.trim() !== (order.contact_phone ?? "")) body.contactPhone = phone.trim();
+    if (email.trim() !== (order.contact_email ?? "")) body.contactEmail = email.trim() || null;
     if (remark.trim() !== (order.remark ?? "")) body.remark = remark.trim() || null;
     const lineEdits: { lineId: number; qty: number }[] = [];
     for (const l of lines.filter((x) => !x.is_gift_line)) {
@@ -196,6 +200,10 @@ export default function EditOrderDialog({
             <div>
               <label style={label}>Phone</label>
               <input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={50} style={field} />
+            </div>
+            <div>
+              <label style={label}>Email</label>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={255} placeholder="name@example.com" style={field} />
             </div>
             <div>
               <label style={label}>Remark</label>

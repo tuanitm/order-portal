@@ -11,7 +11,8 @@ import { loadOrderForEdit, fullEditLock, orderBrandOf, customerEditPricer, saveO
  * GET  /api/orders/[id]/edit                 → { editable, lock, brand, billTo[], shipTo[] }
  * GET  /api/orders/[id]/edit?search=<text>   → { items } SKUs of the order's brand the customer can order (storefront rules)
  * GET  /api/orders/[id]/edit?codes=a,b       → { items } today's prices of those SKUs (lines already on the order even if out of stock)
- * PUT  /api/orders/[id]/edit  { billTo, shipTo, contactPhone, remark, lines: [{ sapItemCode, quantity, promotionCode, giveawayKey }] }
+ * PUT  /api/orders/[id]/edit  { billTo, shipTo, remark, lines: [{ sapItemCode, quantity, promotionCode, giveawayKey }] }
+ *      (the contact phone / email can't be changed by the customer — staff change them)
  *
  * Only while the order is not yet in SAP and not AR Approved.
  */
@@ -61,7 +62,7 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const pricer = await customerEditPricer(user, order.id, await orderBrandOf(order.id));
     // A customer changes only their own header fields — warehouse / supervisor stay staff-only.
-    const result = await saveOrderEdit(order, { billTo: body.billTo, shipTo: body.shipTo, contactPhone: body.contactPhone, remark: body.remark, lines: body.lines }, { pricer });
+    const result = await saveOrderEdit(order, { billTo: body.billTo, shipTo: body.shipTo, remark: body.remark, lines: body.lines }, { pricer });
     const who = user.sapCardName || user.fullName || user.email || "customer";
     await postOrderMessage(order.id, "customer", who, editNote(result, who, vi ? "vi" : "en")).catch(() => undefined);
     await logAuditEvent({

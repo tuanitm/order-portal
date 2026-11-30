@@ -1,3 +1,4 @@
+import { firstEmail } from "@/lib/customerContact";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { query, queryOne } from "@/lib/db/connection";
@@ -99,8 +100,8 @@ async function POSTHandler(request: NextRequest) {
         sapCardCode: customer.sap_card_code,
         customerName: customer.card_name || customer.sap_card_code,
         deliveryAddress: shipping?.full_address ?? null,
-        contactPhone: customer.phone || "",
-        contactEmail: customer.email || login?.email || null,
+        contactPhone: customer.phone?.trim() || "",
+        contactEmail: firstEmail(customer.email) || firstEmail(login?.email) || null,
         remark: remark?.trim() || null,
         language: login?.language ?? "vi",
         createdByAdminId: session.adminId,

@@ -1,3 +1,4 @@
+import { getCustomerContact } from "@/lib/customerContact";
 import { NextRequest, NextResponse } from "next/server";
 import { queryOne, query } from "@/lib/db/connection";
 import { createOrdersFromLines, type OrderLineInput } from "@/lib/orderCreate";
@@ -40,23 +41,22 @@ async function POSTHandler(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { billToCode, shipToCode, contactPhone, contactEmail, remark, lines, language } = body as {
+    const { billToCode, shipToCode, remark, lines, language } = body as {
       billToCode: string;
       shipToCode: string;
-      contactPhone: string;
-      contactEmail: string;
       remark: string;
       lines: OrderLineInput[];
       language: "vi" | "en";
     };
 
     // Validate required fields
-    if (!contactPhone || !lines || lines.length === 0) {
-      return NextResponse.json(
-        { error: "Missing required fields: contactPhone, lines" },
-        { status: 400 }
-      );
+    if (!lines || lines.length === 0) {
+      return NextResponse.json({ error: "Missing required fields: lines" }, { status: 400 });
     }
+
+    // Contact phone / email: from the customer master (customers.phone / .email),
+    // never from the browser — the customer can't change them; staff can, on the order.
+    const contact = await getCustomerContact(user.sapCardCode, { phone: user.phone, email: user.email });
 
     // Only the customer's own SAP addresses are accepted — the address text
     // is taken from there, never from the browser.
@@ -77,7 +77,7 @@ async function POSTHandler(request: NextRequest) {
         companyId, userId: user.id, sapCardCode: user.sapCardCode || null,
         // From SAP, never from the browser — must match the customer master.
         customerName: sapCustomerName || user.sapCardName || user.fullName,
-        deliveryAddress: shipTo.address, contactPhone, contactEmail: contactEmail || null,
+        deliveryAddress: shipTo.address, contactPhone: contact.phone ?? "", contactEmail: contact.email,
         remark: remark || null, language: language === "en" ? "en" : "vi",
         billToCode: billTo.name, billingAddress: billTo.address, shipToCode: shipTo.name,
       },

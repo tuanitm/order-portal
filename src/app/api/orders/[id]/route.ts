@@ -85,11 +85,12 @@ export async function GET(
 }
 
 /**
- * PATCH /api/orders/[id] — the customer editing their own order's
- * delivery_address / contact_phone / remark (e.g. a wrong address flagged
- * by admin in the message thread). Only while the order hasn't been
- * pushed to SAP yet — once it has, this is SAP's record, not something to
- * silently change here. Body: any subset of { deliveryAddress, contactPhone, remark }.
+ * PATCH /api/orders/[id] — the customer editing their own order's remark
+ * (e.g. something flagged by admin in the message thread). Only while the
+ * order hasn't been pushed to SAP yet — once it has, this is SAP's record.
+ * The contact phone / email can't be changed by the customer (they come from
+ * the customer master; Admin, Accountant and System Admin change them).
+ * Body: { remark }.
  */
 async function PATCHHandler(
   request: NextRequest,
@@ -117,9 +118,8 @@ async function PATCHHandler(
   const updates: string[] = [];
   const values: string[] = [];
 
-  if (typeof body.contactPhone === "string") {
-    updates.push("contact_phone = ?");
-    values.push(body.contactPhone.trim());
+  if (body.contactPhone !== undefined || body.contactEmail !== undefined) {
+    return NextResponse.json({ error: "The contact phone and email can only be changed by our staff" }, { status: 403 });
   }
   if (typeof body.remark === "string") {
     updates.push("remark = ?");

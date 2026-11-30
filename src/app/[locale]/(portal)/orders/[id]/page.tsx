@@ -271,7 +271,7 @@ export default function OrderDetailPage({
       const res = await fetch(`/api/orders/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(infoDraft),
+        body: JSON.stringify({ remark: infoDraft.remark }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save");
@@ -406,13 +406,9 @@ export default function OrderDetailPage({
                 {infoError && <div style={{ color: "#DC2626", fontSize: "0.8125rem", marginBottom: "0.75rem" }}>{infoError}</div>}
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
                   <div>
-                    <div style={{ fontSize: "0.75rem", color: "var(--text-tertiary)", marginBottom: "0.25rem" }}>{t("checkout.contactPhone")}</div>
-                    <input
-                      className="input"
-                      style={{ width: "100%" }}
-                      value={infoDraft.contactPhone}
-                      onChange={(e) => setInfoDraft({ ...infoDraft, contactPhone: e.target.value })}
-                    />
+                    <div style={{ fontSize: "0.75rem", color: "var(--text-tertiary)", marginBottom: "0.25rem" }}>{t("checkout.contactPhone")} · {t("checkout.contactEmail")}</div>
+                    <div style={{ fontWeight: 600 }}>{order.contact_phone || "—"} · {order.contact_email || "—"}</div>
+                    <div style={{ fontSize: "0.72rem", color: "var(--text-tertiary)", marginTop: 2 }}>{t("checkout.contactLockedHint")}</div>
                   </div>
                   <div style={{ fontSize: "0.75rem", color: "var(--text-tertiary)" }}>{t("checkout.addressChangeHint")}</div>
                   <div>

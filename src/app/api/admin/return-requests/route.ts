@@ -1,0 +1,35 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdminPermission } from "@/lib/auth/adminSession";
+import { listReturnRequests, saveReturnRequest, type ReturnRequestInput } from "@/lib/returnRequest/service";
+import { audited } from "@/lib/auditLog";
+import { rrErrorResponse } from "./respond";
+
+/**
+ * GET  /api/admin/return-requests?status=&search=&from=&to= — Return Requests within the user's customer scope
+ * POST /api/admin/return-requests — create a draft (System Admin, Admin, Accountant)
+ */
+export async function GET(request: NextRequest) {
+  const guard = await requireAdminPermission(request, "return-request");
+  if (guard.response) return guard.response;
+  const sp = request.nextUrl.searchParams;
+  try {
+    return NextResponse.json(await listReturnRequests(guard.session, {
+      status: sp.get("status") ?? undefined, search: sp.get("search") ?? undefined, from: sp.get("from") ?? undefined, to: sp.get("to") ?? undefined,
+    }));
+  } catch (error) {
+    return rrErrorResponse(error, "Failed to load Return Requests");
+  }
+}
+
+async function POSTHandler(request: NextRequest) {
+  const guard = await requireAdminPermission(request, "return-request");
+  if (guard.response) return guard.response;
+  try {
+    const body = (await request.json()) as ReturnRequestInput;
+    return NextResponse.json({ id: await saveReturnRequest(guard.session, null, body) });
+  } catch (error) {
+    return rrErrorResponse(error, "Failed to save Return Request");
+  }
+}
+// Every call is written to the audit log (who, role, target, request, outcome).
+export const POST = audited({ action: "return_request_create", entityType: "return_request" }, POSTHandler);

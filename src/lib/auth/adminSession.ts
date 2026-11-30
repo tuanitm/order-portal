@@ -32,6 +32,8 @@ export const ALL_ADMIN_PERMISSIONS = [
   "sales-detail",
   // AR Invoice entered on the portal, added to SAP as the user's own SAP user (SAP's AR approval templates apply).
   "ar-invoice",
+  // Return Request entered on the portal (lines typed in or pulled from posted SAP AR Invoices).
+  "return-request",
 ] as const;
 
 export type AdminPermission = (typeof ALL_ADMIN_PERMISSIONS)[number];

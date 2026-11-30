@@ -63,7 +63,7 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
   const [searching, setSearching] = useState(false);
   const [open, setOpen] = useState(false);
   /** Header section (addresses, phone, remark) — collapsed by default so the order lines get the room. */
-  const [headerOpen, setHeaderOpen] = useState(!order.contact_phone?.trim()); // open when the required phone is missing
+  const [headerOpen, setHeaderOpen] = useState(false);
   const dirty = useRef(false);
   /** VAT % per item code (the item's SAP VAT group) — for the incl.-VAT totals. */
   const [rates, setRates] = useState<Record<string, number>>({});
@@ -147,7 +147,7 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
   const totalWithTax = total + vat;
   const before = beforeWithTax;
   const blocked = lines.some((l) => !l.product);
-  const canSave = !loading && !saving && lines.length > 0 && lines.every((l) => l.qty > 0) && !blocked && !!h.contactPhone.trim();
+  const canSave = !loading && !saving && lines.length > 0 && lines.every((l) => l.qty > 0) && !blocked;
 
   const close = useCallback(() => {
     if (saving) return;
@@ -161,7 +161,6 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
   }, [close]);
 
   const save = async () => {
-    if (!h.contactPhone.trim()) setHeaderOpen(true);
     if (!canSave) return;
     setSaving(true);
     setError(null);
@@ -169,7 +168,7 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
       const res = await fetch(`/api/orders/${order.id}/edit`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          billTo: h.billTo || null, shipTo: h.shipTo || null, contactPhone: h.contactPhone, remark: h.remark,
+          billTo: h.billTo || null, shipTo: h.shipTo || null, remark: h.remark,
           lines: lines.map((l) => ({ sapItemCode: l.code, quantity: l.qty, promotionCode: l.promotionCode, giveawayKey: l.giveawayKey })),
         }),
       });
@@ -237,8 +236,9 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
                   </select>
                 </div>
                 <div style={{ width: 250 }}>
-                  <span style={label}>{t("phone")} *</span>
-                  <input className="input" style={{ width: "100%" }} value={h.contactPhone} onChange={(e) => { dirty.current = true; setH({ ...h, contactPhone: e.target.value }); }} />
+                  <span style={label}>{t("phone")}</span>
+                  {/* Set from the customer master — only staff can change it (Edit order). */}
+                  <input className="input" style={{ width: "100%", background: "var(--bg-secondary, #F8FAFC)" }} value={h.contactPhone} readOnly aria-readonly="true" placeholder="—" />
                 </div>
                 <div style={{ flexBasis: "100%" }}>
                   <span style={label}>{t("remark")}</span>

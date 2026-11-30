@@ -248,6 +248,10 @@ const NAV_GROUPS: NavGroup[] = [
     items: [{ key: "ar-invoice", label: "AR Invoice (CK)", href: "ar-invoices", icon: "🧮" }],
   },
   {
+    label: "Return Request", icon: "↩️",
+    items: [{ key: "return-request", label: "Return Request", href: "return-requests", icon: "↩️" }],
+  },
+  {
     label: "Inventory", icon: "📊",
     items: [{ key: "inventory", label: "Inventory", href: "inventory", icon: "📊" }],
   },

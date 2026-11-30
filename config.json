@@ -38,9 +38,9 @@
   },
   "masterdata": {
     "brandList": "'A1','A2','D1','N1'",
-    "customerGroup": "'GT','MT'",
+    "customerGroup": "'GT','MT','OT'",
     "itemGroup": "'D1','L1','A1','A2'",
-    "priceList": "'S01. IMV Price List','S02. GT Price List'",
+    "priceList": "'S01. IMV Price List','S02. GT Price List','S03. MT Price List'",
     "wareHouse": "'1001','1003','1002','1010','1013'"
   },
   "webPush": {

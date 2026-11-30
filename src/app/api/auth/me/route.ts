@@ -24,18 +24,22 @@ export async function GET(request: NextRequest) {
 
     let address: string | null = null;
     let bpPhone: string | null = null;
+    let bpEmail: string | null = null;
     if (user.sapCardCode) {
-      const customer = await queryOne<{ address: string | null; phone: string | null }>(
-        "SELECT address, phone FROM customers WHERE company_id = ? AND sap_card_code = ? LIMIT 1",
+      const customer = await queryOne<{ address: string | null; phone: string | null; email: string | null }>(
+        "SELECT address, phone, email FROM customers WHERE company_id = ? AND sap_card_code = ? LIMIT 1",
         [getCompanyId(), user.sapCardCode]
       );
       address = customer?.address ?? null;
       bpPhone = customer?.phone?.trim() || null;
+      // SAP's BP e-mail field may hold several addresses ("a@x.vn; b@x.vn") — checkout takes the first.
+      bpEmail = customer?.email?.split(/[;,\s]+/).map((e) => e.trim()).find((e) => e.includes("@")) || null;
     }
 
-    // `phone` (the portal user's own) is left as-is; `bpPhone` is the BP
-    // master's, which the checkout form prefers, falling back to `phone`.
-    return NextResponse.json({ user: { ...user, address, bpPhone } });
+    // `phone` / `email` (the portal user's own login) are left as-is; `bpPhone` /
+    // `bpEmail` are the customer master's (customers.phone / customers.email,
+    // synced from SAP), which the checkout form prefers, falling back to the login's.
+    return NextResponse.json({ user: { ...user, address, bpPhone, bpEmail } });
   } catch (error) {
     console.error("[API] Auth me error:", error);
     return NextResponse.json(

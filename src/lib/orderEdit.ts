@@ -1,3 +1,4 @@
+import { cleanStaffEmail } from "@/lib/customerContact";
 import { getPool, query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import type { AdminSession } from "@/lib/auth/adminSession";
@@ -161,7 +162,10 @@ export interface OrderEditInput {
   billTo?: string | null;
   shipTo?: string | null;
   remark?: string | null;
+  /** Staff only (ignored for a customer's own edit). */
   contactPhone?: string | null;
+  /** Staff only (ignored for a customer's own edit). */
+  contactEmail?: string | null;
   /** Staff only. */
   warehouse?: string | null;
   /** Staff only. */
@@ -268,10 +272,16 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
     }
   }
   if (input.remark !== undefined) set("remark", String(input.remark ?? "").trim().slice(0, 1000) || null);
-  if (input.contactPhone !== undefined) {
+  // Contact phone / email: staff only — a customer's own edit can't change them.
+  if (opts.staff && input.contactPhone !== undefined) {
     const phone = String(input.contactPhone ?? "").trim().slice(0, 50);
     if (!phone) throw new OrderEditError("Enter a contact phone");
     set("contact_phone", phone);
+  }
+  if (opts.staff && input.contactEmail !== undefined) {
+    const email = cleanStaffEmail(input.contactEmail);
+    if (!email.ok) throw new OrderEditError(email.error);
+    set("contact_email", email.value);
   }
   set("edited_at", new Date());
   // In SAP already → "changes pending" until Update SAP (same flag as the header / quantity edit).

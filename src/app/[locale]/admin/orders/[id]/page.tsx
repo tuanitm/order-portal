@@ -26,7 +26,7 @@ const FULL_EDIT_STATUSES = ["draft", "submitted", "processing", "sap_draft_creat
 
 interface OrderDetail {
   id: number; order_number: string; customer_name: string | null; customer_email: string | null;
-  delivery_address: string | null; contact_phone: string | null; subtotal: string; discount_total: string;
+  delivery_address: string | null; contact_phone: string | null; contact_email?: string | null; subtotal: string; discount_total: string;
   grand_total: string; remark: string | null; status: string; sap_doc_entry: number | null;
   sap_doc_num: number | null; sap_so_number: string | null; created_at: string;
   sap_card_code: string | null; sap_card_name: string | null;
@@ -552,6 +552,7 @@ export default function AdminOrderDetailPage() {
       supervisor: order.supervisor_code,
       remark: order.remark,
       contactPhone: order.contact_phone,
+      contactEmail: order.contact_email ?? null,
       lines: lines.filter((l) => !l.is_gift_line).map((l) => {
         // With two gifts (promotion "case c") the choice is the different-item one;
         // the same-item gift comes back with it automatically.
@@ -778,6 +779,7 @@ export default function AdminOrderDetailPage() {
             <div><strong>{order.ship_to_code ? `Ship to (${order.ship_to_code}):` : "Address:"}</strong> {order.delivery_address || "—"}</div>
             {order.bill_to_code && <div><strong>Bill to ({order.bill_to_code}):</strong> {order.billing_address || "—"}</div>}
             <div><strong>Phone:</strong> {order.contact_phone || "—"}</div>
+            <div><strong>Email:</strong> {order.contact_email || "—"}</div>
             {order.supervisor_code && <div><strong>Sales supervisor:</strong> {order.supervisor_name || order.supervisor_code}</div>}
             <div><strong>Remark:</strong> {order.remark || "—"}</div>
             {order.created_by_admin_id && <div><strong>Created by:</strong> {order.created_by_admin_email || `admin #${order.created_by_admin_id}`} (Self create)</div>}
