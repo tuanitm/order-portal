@@ -7,12 +7,18 @@ import { recordOrderStatus, notifyCustomerOfStatusChange } from "@/lib/orderHist
 import { postOrderMessage } from "@/lib/orderMessages";
 import { isOrderInAdminScope } from "@/lib/adminScope";
 import { audited, logAuditEvent } from "@/lib/auditLog";
+import { canEditOrders, resolveSapOrderTarget } from "@/lib/orderSapUpdate";
+import { getSapCredentialStatus, sapRequestAsUser, SapPasswordInvalidError } from "@/lib/sap-b1/userCredentials";
 
 const TERMINAL_STATUSES = ["cancelled", "completed", "rejected"];
 
 interface OrderRow {
+  order_number: string;
   status: string;
+  ar_status: string | null;
   sap_doc_entry: number | null;
+  sap_doc_num: number | null;
+  sap_card_code: string | null;
 }
 
 /**
@@ -29,6 +35,15 @@ interface OrderRow {
  * delete fails for a reason other than the Draft already being gone, this
  * aborts WITHOUT marking the order cancelled, so the portal's status never
  * drifts from what's actually true in SAP.
+ *
+ * Already a real SAP Sales Order ("Adm Confirmed"): Admin / Accountant /
+ * System Admin can cancel it in SAP from here (POST /Orders(n)/Cancel, as
+ * their own SAP user when one is saved in My Profile — else the integration
+ * user), then the portal order is cancelled. Only while the SO is still open
+ * with nothing delivered / invoiced (resolveSapOrderTarget) and the order is
+ * not AR Approved (the Accountant undoes the approval first). If SAP refuses,
+ * the portal order is NOT cancelled. An SO already cancelled in SAP just
+ * cancels the portal order.
  */
 async function POSTHandler(
   request: NextRequest,
@@ -47,7 +62,8 @@ async function POSTHandler(
 
   const companyId = getCompanyId();
   const order = await queryOne<OrderRow>(
-    `SELECT status, sap_doc_entry FROM orders WHERE company_id = ? AND id = ?`,
+    `SELECT o.order_number, o.status, o.ar_status, o.sap_doc_entry, o.sap_doc_num, COALESCE(o.sap_card_code, u.sap_card_code) AS sap_card_code
+       FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.company_id = ? AND o.id = ?`,
     [companyId, orderId]
   );
   if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
@@ -55,9 +71,48 @@ async function POSTHandler(
     return NextResponse.json({ error: `Order is already ${order.status}` }, { status: 409 });
   }
 
+  let sapCancelled: { docNum: number; asUser: string } | null = null;
   if (order.sap_doc_entry) {
+    // Where the order lives in SAP now: a real Sales Order (incl. a Draft added in SAP) or still a Draft.
+    let target: Awaited<ReturnType<typeof resolveSapOrderTarget>> | null = null;
+    let soAlreadyCancelled = false;
     try {
-      await getSapClient().deleteDraftSalesOrder(order.sap_doc_entry);
+      target = await resolveSapOrderTarget(order);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/is cancelled/i.test(message)) soAlreadyCancelled = true;
+      else if (order.status !== "sap_draft_created") {
+        return NextResponse.json({ error: `Can't cancel in SAP — ${message}. Cancel / close it in SAP (e.g. with a return), then use Update Status.` }, { status: 409 });
+      }
+    }
+    if (target?.kind === "order" && !soAlreadyCancelled) {
+      if (!canEditOrders(guard.session)) {
+        return NextResponse.json({ error: "Only Admin, Accountant or System Admin can cancel an order that is already a SAP Sales Order" }, { status: 403 });
+      }
+      if (order.ar_status === "approved") {
+        return NextResponse.json({ error: `SAP Sales Order ${target.docNum} is already AR Approved — the Accountant must undo the approval first (or cancel it in SAP)` }, { status: 409 });
+      }
+      // As the admin's own SAP user when saved (My Profile) — the same rule as Push / Update SAP.
+      let asUser = "integration user";
+      try {
+        const cred = !guard.session.isSuperAdmin && guard.session.adminId ? await getSapCredentialStatus(guard.session.adminId) : null;
+        if (cred?.sapUserCode && cred.hasPassword) {
+          await sapRequestAsUser(guard.session.adminId!, "POST", `/Orders(${target.docEntry})/Cancel`);
+          asUser = cred.sapUserCode;
+        } else {
+          await getSapClient().cancelSalesOrder(target.docEntry);
+        }
+      } catch (error) {
+        if (error instanceof SapPasswordInvalidError) {
+          return NextResponse.json({ error: `${error.message} — open My Profile to save your SAP user and password`, code: "sap_password_invalid" }, { status: 428 });
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("[Admin] Failed to cancel SAP Sales Order:", error);
+        return NextResponse.json({ error: `SAP refused to cancel Sales Order ${target.docNum} — order was NOT cancelled`, message }, { status: 502 });
+      }
+      sapCancelled = { docNum: target.docNum, asUser };
+    } else if (!soAlreadyCancelled) try {
+      await getSapClient().deleteDraftSalesOrder(target?.docEntry ?? order.sap_doc_entry);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // "already gone" — e.g. someone deleted/converted it in SAP directly —
@@ -82,16 +137,17 @@ async function POSTHandler(
     `SELECT full_name FROM admin_users WHERE company_id = ? AND id = ?`,
     [companyId, guard.session.adminId]
   );
-  await postOrderMessage(orderId, "admin", admin?.full_name || null, "Cancelled this order.");
+  await postOrderMessage(orderId, "admin", admin?.full_name || null,
+    sapCancelled ? `Cancelled this order (SAP Sales Order ${sapCancelled.docNum} cancelled in SAP).` : "Cancelled this order.");
 
   await logAuditEvent({
     actorType: "admin", actorId: guard.session.adminId, actorLabel: guard.session.email,
     action: "order_cancel", entityType: "order", entityId: orderId,
-    details: { previousStatus: order.status },
+    details: { previousStatus: order.status, sapSalesOrderCancelled: sapCancelled },
     request,
   });
 
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, sapCancelled });
 }
 
 // Failed calls are written to the audit log too (successes log their own detailed entry above).

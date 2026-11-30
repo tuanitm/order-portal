@@ -128,6 +128,10 @@ export interface ReturnRequestRow {
   sap_doc_no: string | null;
   posted_sap_user: string | null;
   last_error: string | null;
+  /** portal | sap (entered in the SAP client, synced in — read-only). */
+  source: string;
+  /** ORRR.DocStatus: O open · C closed. */
+  sap_status: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -157,7 +161,7 @@ export interface ReturnLineRow {
 
 const COLS = `r.id, r.doc_number, r.status, r.sap_card_code, r.card_name, r.return_type, r.brand_code, DATE_FORMAT(r.doc_date, '%Y-%m-%d') AS doc_date, r.warehouse_code, r.reason, r.comments,
   r.total_before_vat, r.vat_sum, r.doc_total, r.created_by, r.created_by_label, r.submitted_at,
-  r.sap_doc_entry, r.sap_doc_num, r.sap_doc_no, r.posted_sap_user, r.last_error, r.created_at, r.updated_at`;
+  r.sap_doc_entry, r.sap_doc_num, r.sap_doc_no, r.posted_sap_user, r.last_error, r.source, r.sap_status, r.created_at, r.updated_at`;
 const LINE_COLS = `line_no, item_code, item_name, uom, quantity, unit_price, vat_group, line_total, line_notes, reason_code, base_doc_entry, base_doc_num, base_doc_no,
   base_num_at_card, base_inv_seri, DATE_FORMAT(base_doc_date, '%Y-%m-%d') AS base_doc_date, base_line_num, base_qty, base_price, base_net_price`;
 
@@ -166,7 +170,11 @@ async function customerScopeSql(session: AdminSession) {
   const cust = groupScopeClause(await getOrderAllowedCustomerGroupCodes(session), ["c.cus_grp01", "c.cus_grp02", "c.cus_grp03"]);
   const brand = brandScopeClause(getAllowedBrandCodes(session), "r.brand_code");
   // A request without a brand (no brand on its items) stays visible to everyone in the customer scope.
-  return { sql: `${cust.sql} AND (r.brand_code IS NULL OR r.brand_code = '' OR ${brand.sql})`, params: [...cust.params, ...brand.params] };
+  // SAP links belong to one SAP company DB — requests of another one (e.g. the test DB) are hidden.
+  return {
+    sql: `${cust.sql} AND (r.brand_code IS NULL OR r.brand_code = '' OR ${brand.sql}) AND (r.sap_db IS NULL OR r.sap_db = ?)`,
+    params: [...cust.params, ...brand.params, getHanaSchema()],
+  };
 }
 
 /**

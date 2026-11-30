@@ -40,7 +40,7 @@ interface Line {
 interface Detail {
   doc: { id: number; doc_number: string; status: string; sap_card_code: string; card_name: string | null; return_type: string; brand_code: string | null; doc_date: string; warehouse_code: string | null;
     reason: string | null; comments: string | null; total_before_vat: number; vat_sum: number; doc_total: number; created_by_label: string | null; submitted_at: string | null;
-    sap_doc_entry: number | null; sap_doc_num: number | null; sap_doc_no: string | null; posted_sap_user: string | null; last_error: string | null };
+    sap_doc_entry: number | null; sap_doc_num: number | null; sap_doc_no: string | null; posted_sap_user: string | null; last_error: string | null; source?: string; sap_status?: string | null };
   lines: {
     item_code: string; item_name: string | null; uom: string | null; quantity: number; unit_price: number; vat_group: string | null; line_notes: string | null; reason_code: string | null;
     base_doc_entry: number | null; base_doc_num: number | null; base_doc_no: string | null; base_num_at_card: string | null; base_inv_seri: string | null;
@@ -471,7 +471,7 @@ export default function ReturnRequestPage() {
             {d && <div style={styles.subtitle}>{st?.hint}{d.created_by_label ? ` · created by ${d.created_by_label}` : ""}{d.submitted_at ? ` · submitted ${dmy(String(d.submitted_at).slice(0, 10))}` : ""}</div>}
             {d?.sap_doc_entry && (
               <div style={{ marginTop: 4, fontSize: "0.85rem" }}>
-                <Badge label="In SAP" tone="success" /> SAP Return Request <b>{d.sap_doc_no ?? "—"}</b> · DocNum <b>{d.sap_doc_num ?? d.sap_doc_entry}</b>
+                <Badge label={d.source === "sap" ? "Entered in SAP" : "In SAP"} tone="success" />{d.sap_status === "C" ? <> <Badge label="Closed in SAP" tone="neutral" /></> : null} SAP Return Request <b>{d.sap_doc_no ?? "—"}</b> · DocNum <b>{d.sap_doc_num ?? d.sap_doc_entry}</b>
                 {d.posted_sap_user ? <span style={{ color: "var(--text-secondary)" }}> · added by SAP user {d.posted_sap_user}</span> : null}
               </div>
             )}

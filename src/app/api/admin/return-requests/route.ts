@@ -3,6 +3,7 @@ import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { listReturnRequests, saveReturnRequest, type ReturnRequestInput } from "@/lib/returnRequest/service";
 import { audited } from "@/lib/auditLog";
 import { rrErrorResponse } from "./respond";
+import { importSapReturnRequests } from "@/lib/returnRequest/sapImport";
 
 /**
  * GET  /api/admin/return-requests?status=&search=&from=&to= — Return Requests within the user's customer scope
@@ -13,6 +14,8 @@ export async function GET(request: NextRequest) {
   if (guard.response) return guard.response;
   const sp = request.nextUrl.searchParams;
   try {
+    // Return Requests entered in SAP (from Settings → "Sync SO AR from") — at most once a minute from here.
+    await importSapReturnRequests({ minGapMs: 60_000 }).catch((e) => console.warn("[Return Request] SAP sync failed:", e instanceof Error ? e.message : e));
     return NextResponse.json(await listReturnRequests(guard.session, {
       status: sp.get("status") ?? undefined, search: sp.get("search") ?? undefined, from: sp.get("from") ?? undefined, to: sp.get("to") ?? undefined,
     }));

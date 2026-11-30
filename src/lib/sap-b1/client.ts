@@ -1183,6 +1183,17 @@ export class SapB1Client {
    * Set U_DataStatus on an existing Sales Order. PATCH changes only this
    * field; a Service Layer PUT replaces the whole document.
    */
+  /**
+   * Cancel a real Sales Order (Service Layer action /Orders(n)/Cancel) — the
+   * admin cancelling an order that is already a SAP Sales Order ("Adm
+   * Confirmed"); SAP releases its committed stock. Only an open SO with
+   * nothing delivered / invoiced can be cancelled (checked by the caller).
+   */
+  async cancelSalesOrder(docEntry: number): Promise<void> {
+    await this.ensureSession();
+    await this.request('POST', `/Orders(${Number(docEntry)})/Cancel`);
+  }
+
   async updateSalesOrderDataStatus(docEntry: number, dataStatus: string): Promise<void> {
     await this.ensureSession();
     await this.request('PATCH', `/Orders(${docEntry})`, { U_DataStatus: dataStatus });

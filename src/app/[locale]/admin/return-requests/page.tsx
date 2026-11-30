@@ -14,7 +14,7 @@ import { RR_STATUS } from "./rrUi";
 interface Row {
   id: number; doc_number: string; status: "draft" | "submitted" | "cancelled"; sap_card_code: string; card_name: string | null; return_type: string; brand_code: string | null;
   doc_date: string; reason: string | null; comments: string | null; doc_total: number; line_count: number; invoices: string | null;
-  created_by_label: string | null; submitted_at: string | null; sap_doc_num: number | null; sap_doc_no: string | null;
+  created_by_label: string | null; submitted_at: string | null; sap_doc_num: number | null; sap_doc_no: string | null; source?: string; sap_status?: string | null;
 }
 
 export default function ReturnRequestsPage() {
@@ -94,7 +94,7 @@ export default function ReturnRequestsPage() {
                       <tr key={r.id} onClick={() => { window.location.href = `${base}/return-requests/${r.id}`; }} style={{ cursor: "pointer" }}>
                         <td style={{ ...td, fontWeight: 700, whiteSpace: "nowrap" }}>
                           {r.doc_number}
-                          {r.sap_doc_num ? <div style={{ fontSize: "0.72rem", fontWeight: 500, color: "var(--text-secondary, #64748B)" }}>SAP DocNum {r.sap_doc_num}</div> : null}
+                          {r.sap_doc_num ? <div style={{ fontSize: "0.72rem", fontWeight: 500, color: "var(--text-secondary, #64748B)" }}>SAP DocNum {r.sap_doc_num}{r.source === "sap" ? " · entered in SAP" : ""}{r.sap_status === "C" ? " · closed" : ""}</div> : null}
                         </td>
                         <td style={{ ...td, whiteSpace: "nowrap" }} title={r.return_type === "402" ? "Giảm giá hàng bán" : "Trả lại hàng bán"}>{r.return_type}</td>
                         <td style={{ ...td, whiteSpace: "nowrap" }}>{r.brand_code ?? "—"}</td>

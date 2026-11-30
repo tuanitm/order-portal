@@ -53,6 +53,7 @@ await create("return_requests", `CREATE TABLE return_requests (
   id INT AUTO_INCREMENT PRIMARY KEY,
   company_id VARCHAR(50) NOT NULL,
   doc_number VARCHAR(30) NOT NULL COMMENT 'RTR + yymmdd + nnn',
+  source VARCHAR(10) NOT NULL DEFAULT 'portal' COMMENT 'portal | sap (entered in the SAP client)',
   status ENUM('draft','submitted','cancelled') NOT NULL DEFAULT 'draft',
   sap_card_code VARCHAR(50) NOT NULL,
   card_name VARCHAR(200) NULL,
@@ -73,6 +74,8 @@ await create("return_requests", `CREATE TABLE return_requests (
   sap_doc_entry INT NULL COMMENT 'ORRR.DocEntry',
   sap_doc_num INT NULL COMMENT 'ORRR.DocNum',
   sap_doc_no VARCHAR(30) NULL COMMENT 'ORRR.U_DocNo (SRR...)',
+  sap_status CHAR(1) NULL COMMENT 'ORRR.DocStatus O/C',
+  sap_version VARCHAR(40) NULL COMMENT 'ORRR UpdateDate|UpdateTS|CANCELED|DocStatus at the last sync',
   posted_sap_user VARCHAR(50) NULL,
   posting_at DATETIME NULL COMMENT 'set while being sent to SAP',
   last_error VARCHAR(2000) NULL COMMENT 'last SAP error',
@@ -80,7 +83,8 @@ await create("return_requests", `CREATE TABLE return_requests (
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_rr_doc_number (company_id, doc_number),
   KEY idx_rr_card (company_id, sap_card_code),
-  KEY idx_rr_status (company_id, status)
+  KEY idx_rr_status (company_id, status),
+  KEY idx_rr_sap (company_id, sap_db, sap_doc_entry)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT 'Return Request — portal (menu after AR Invoice (CK))'`);
 
 await create("return_request_lines", `CREATE TABLE return_request_lines (
@@ -134,12 +138,25 @@ for (const [t, c, ddl] of [
   ["return_requests", "sap_doc_no", "ALTER TABLE return_requests ADD COLUMN sap_doc_no VARCHAR(30) NULL COMMENT 'ORRR.U_DocNo (SRR...)' AFTER sap_doc_num"],
   ["return_requests", "posted_sap_user", "ALTER TABLE return_requests ADD COLUMN posted_sap_user VARCHAR(50) NULL AFTER sap_doc_no"],
   ["return_requests", "posting_at", "ALTER TABLE return_requests ADD COLUMN posting_at DATETIME NULL COMMENT 'set while being sent to SAP' AFTER posted_sap_user"],
+  // Return Requests entered in SAP, synced in (Settings → "Sync SO AR from").
+  ["return_requests", "source", "ALTER TABLE return_requests ADD COLUMN source VARCHAR(10) NOT NULL DEFAULT 'portal' COMMENT 'portal | sap (entered in the SAP client)' AFTER doc_number"],
+  ["return_requests", "sap_status", "ALTER TABLE return_requests ADD COLUMN sap_status CHAR(1) NULL COMMENT 'ORRR.DocStatus O/C' AFTER sap_doc_no"],
+  ["return_requests", "sap_version", "ALTER TABLE return_requests ADD COLUMN sap_version VARCHAR(40) NULL COMMENT 'ORRR UpdateDate|UpdateTS|CANCELED|DocStatus at the last sync' AFTER sap_status"],
   ["return_requests", "last_error", "ALTER TABLE return_requests ADD COLUMN last_error VARCHAR(2000) NULL COMMENT 'last SAP error' AFTER posting_at"],
   ["return_request_lines", "reason_code", "ALTER TABLE return_request_lines ADD COLUMN reason_code VARCHAR(20) NULL AFTER line_notes"],
 ]) {
   if (!(await hasTable(t)) || (await hasColumn(t, c))) continue;
   console.log(`  ${ddl}`);
   if (APPLY) await q(ddl);
+}
+
+// Index for the SAP sync (tables an earlier run created without it).
+if (await hasTable("return_requests") && (await hasColumn("return_requests", "sap_doc_entry") || !APPLY)) {
+  const idx = await q("SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'return_requests' AND index_name = 'idx_rr_sap'");
+  if (!idx.length) {
+    console.log("  ALTER TABLE return_requests ADD KEY idx_rr_sap (company_id, sap_db, sap_doc_entry)");
+    if (APPLY) await q("ALTER TABLE return_requests ADD KEY idx_rr_sap (company_id, sap_db, sap_doc_entry)");
+  }
 }
 
 // The new permission for the roles that already have AR Invoice (CK).

@@ -354,7 +354,7 @@ export default function SettingsPage() {
                     </button>
                   )}
                   <span style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>
-                    SAP approval requests for Sales Orders (SO Approval) and AR Invoices (AR Invoice — including ones raised in the SAP client) are synced from SAP only with DocDate on or after this date{soApprovalFromDate ? "" : " (empty = all SOs; for AR Invoices only those still pending)"}. Saved with the settings below.
+                    SAP approval requests for Sales Orders (SO Approval) and AR Invoices (AR Invoice — including ones raised in the SAP client), and Return Requests entered in SAP (Return Request), are synced from SAP only with DocDate on or after this date{soApprovalFromDate ? "" : " (empty = all SOs; for AR Invoices only those still pending; for Return Requests only open ones)"}. Saved with the settings below.
                   </span>
                 </label>
               </div>

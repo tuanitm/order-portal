@@ -461,9 +461,12 @@ export default function AdminOrderDetailPage() {
 
   const cancelOrder = async () => {
     if (!order) return;
-    const warning = order.sap_doc_entry
-      ? `This order was already pushed to SAP as Doc #${order.sap_doc_num}. Cancelling will also DELETE that Draft Sales Order in SAP. Continue?`
-      : "Are you sure you want to cancel this order?";
+    const isSo = order.status === "approved" || !!order.sap_so_number;
+    const warning = !order.sap_doc_entry
+      ? "Are you sure you want to cancel this order?"
+      : isSo
+        ? `This order is already SAP Sales Order ${order.sap_so_number ?? `#${order.sap_doc_num}`} (Adm Confirmed).\n\nCancelling will CANCEL that Sales Order in SAP too (its reserved stock is released), then cancel the order here. This can't be undone. Continue?`
+        : `This order was already pushed to SAP as Doc #${order.sap_doc_num}. Cancelling will also DELETE that Draft Sales Order in SAP. Continue?`;
     if (!confirm(warning)) return;
     setIsSaving(true);
     try {
@@ -501,6 +504,8 @@ export default function AdminOrderDetailPage() {
   const arApproved = order.ar_status === "approved";
   const canFullEdit = !!me && !arApproved && FULL_EDIT_STATUSES.includes(order.status) && (!isPushedToSap || me.kind !== "sales");
   const canUpdateSap = !!me && me.kind !== "sales" && !arApproved && !EDIT_LOCKED_STATUSES.includes(order.status);
+  /** Cancel an order that is already a SAP Sales Order (cancels it in SAP too) — not Sales (server: canEditOrders). */
+  const canCancelSo = !!me && me.kind !== "sales";
   // The older header / quantity edit stays only for an in-SAP order whose status isn't one of the full-edit ones.
   const canEdit = !canFullEdit && canUpdateSap;
   const fmtTime = (v: string | null) => (v ? new Date(v).toLocaleString("vi-VN", { timeZone: VN_TIME_ZONE }) : "");
@@ -658,17 +663,19 @@ export default function AdminOrderDetailPage() {
                     disabled={!(order.warehouse_code || selectedWarehouse)}
                   />
                 )}
-                {/* Cancel is disabled once the order is a confirmed SAP Sales Order
-                    (status 'approved' from direct push) or already has a SAP SO # synced back. */}
+                {/* A confirmed SAP Sales Order (Adm Confirmed) is cancelled in SAP too — Admin / Accountant /
+                    System Admin, not once AR Approved (the server re-checks: open, nothing delivered / invoiced). */}
                 {duplicateButton}
                 {(() => {
-                  const isSapSalesOrder = order.status === "approved" || !!order.sap_so_number;
+                  const isSapSalesOrder = (order.status === "approved" || !!order.sap_so_number) && (arApproved || !canCancelSo);
                   return (
                     <button
                       type="button"
                       onClick={cancelOrder}
                       disabled={isSaving || isSapSalesOrder}
-                      title={isSapSalesOrder ? "Cannot cancel — order is already a confirmed SAP Sales Order" : undefined}
+                      title={isSapSalesOrder
+                        ? (arApproved ? "Cannot cancel — AR Approved (the Accountant must undo the approval first)" : "Only Admin, Accountant or System Admin can cancel a SAP Sales Order")
+                        : order.sap_doc_entry ? "Cancel the order here and in SAP" : undefined}
                       style={{
                         ...btn("secondary", isSaving || isSapSalesOrder),
                         color: isSapSalesOrder ? "var(--text-tertiary, #94A3B8)" : "#DC2626",
