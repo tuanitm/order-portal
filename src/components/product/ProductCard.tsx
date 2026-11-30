@@ -366,7 +366,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
                 type="button"
                 className="product-card__qty-btn"
                 onClick={handleDecrement}
-                aria-label="Decrease"
+                aria-label={t("common.decrease")}
               >
                 −
               </button>
@@ -380,7 +380,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
                 type="button"
                 className="product-card__qty-btn"
                 onClick={handleIncrement}
-                aria-label="Increase"
+                aria-label={t("common.increase")}
               >
                 +
               </button>
@@ -487,7 +487,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
                   type="button"
                   className="product-card__qty-btn"
                   onClick={() => setDetailQty((q) => Math.max(1, q - 1))}
-                  aria-label="Decrease"
+                  aria-label={t("common.decrease")}
                 >
                   −
                 </button>
@@ -501,7 +501,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
                   type="button"
                   className="product-card__qty-btn"
                   onClick={() => setDetailQty((q) => q + 1)}
-                  aria-label="Increase"
+                  aria-label={t("common.increase")}
                 >
                   +
                 </button>

@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { useTranslations } from "next-intl";
+import { localizeError } from "@/lib/i18n/localizeError";
+import { useTranslations, useLocale } from "next-intl";
 
 export default function ChangePasswordPage() {
   const t = useTranslations();
+  const locale = useLocale();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -38,7 +40,7 @@ export default function ChangePasswordPage() {
         body: JSON.stringify({ currentPassword, newPassword }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to change password");
+      if (!res.ok) throw new Error(localizeError(data.error || "Failed to change password", locale));
       // After a forced change ("change password at next login") go on to the store.
       if (new URLSearchParams(window.location.search).has("forced")) {
         window.location.replace(`/${window.location.pathname.split("/")[1]}`);
@@ -49,7 +51,7 @@ export default function ChangePasswordPage() {
       setNewPassword("");
       setConfirmPassword("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to change password");
+      setError(err instanceof Error ? err.message : localizeError("Failed to change password", locale));
     } finally {
       setSaving(false);
     }

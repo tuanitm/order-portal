@@ -147,7 +147,7 @@ export default function CartSidebar() {
                     <button
                       className="cart-item__qty-btn"
                       onClick={() => updateQuantity(lineKey, item.quantity - 1)}
-                      aria-label="Decrease"
+                      aria-label={t("common.decrease")}
                     >
                       −
                     </button>
@@ -159,7 +159,7 @@ export default function CartSidebar() {
                     <button
                       className="cart-item__qty-btn"
                       onClick={() => updateQuantity(lineKey, item.quantity + 1)}
-                      aria-label="Increase"
+                      aria-label={t("common.increase")}
                     >
                       +
                     </button>

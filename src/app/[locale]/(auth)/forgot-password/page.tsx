@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { localizeError } from "@/lib/i18n/localizeError";
 import { useTranslations, useLocale } from "next-intl";
 import { Link } from "@/i18n/navigation";
 
@@ -45,13 +46,13 @@ export default function ForgotPasswordPage() {
       const data = await res.json();
       if (!res.ok) {
         if (data.error === "otp_cooldown") setOtpCooldown(data.waitSeconds || 60);
-        throw new Error(data.message || "Failed to send OTP");
+        throw new Error(localizeError(data.message || "Failed to send OTP", locale));
       }
       setStep("otp");
       setOtpCooldown(60);
       setTimeout(() => otpInputRefs.current[0]?.focus(), 100);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send OTP");
+      setError(err instanceof Error ? err.message : localizeError("Failed to send OTP", locale));
     } finally {
       setIsLoading(false);
     }
@@ -122,11 +123,11 @@ export default function ForgotPasswordPage() {
       });
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Reset failed");
+        throw new Error(localizeError(data.error || "Reset failed", locale));
       }
       setStep("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Reset failed");
+      setError(err instanceof Error ? err.message : localizeError("Reset failed", locale));
     } finally {
       setIsLoading(false);
     }

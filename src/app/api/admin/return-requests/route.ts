@@ -26,7 +26,9 @@ async function POSTHandler(request: NextRequest) {
   if (guard.response) return guard.response;
   try {
     const body = (await request.json()) as ReturnRequestInput;
-    return NextResponse.json({ id: await saveReturnRequest(guard.session, null, body) });
+    const saved = await saveReturnRequest(guard.session, null, body);
+    // Lines of several Brands → one Return Request per Brand; `id` = the first (this one when editing).
+    return NextResponse.json({ id: saved[0].id, requests: saved });
   } catch (error) {
     return rrErrorResponse(error, "Failed to save Return Request");
   }

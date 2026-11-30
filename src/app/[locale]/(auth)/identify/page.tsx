@@ -1,15 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { localizeError } from "@/lib/i18n/localizeError";
 import Image from "next/image";
 import logo from "@/app/icon.png";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
 import { Link } from "@/i18n/navigation";
 import { useAppName } from "@/hooks/useAppName";
 
 export default function IdentifyPage() {
   const t = useTranslations();
+  const locale = useLocale();
   const appName = useAppName();
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
@@ -33,7 +35,7 @@ export default function IdentifyPage() {
 
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Failed to check account");
+        throw new Error(localizeError(data.error || "Failed to check account", locale));
       }
 
       const data = await res.json();
@@ -47,7 +49,7 @@ export default function IdentifyPage() {
         router.push(`/signup?identifier=${encodedIdentifier}&type=${data.identifierType}`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "An error occurred");
+      setError(err instanceof Error ? err.message : localizeError("An error occurred", locale));
     } finally {
       setIsLoading(false);
     }

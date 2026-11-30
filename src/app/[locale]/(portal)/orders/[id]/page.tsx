@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { localizeError } from "@/lib/i18n/localizeError";
 import { useTranslations, useLocale } from "next-intl";
 import CustomerOrderEditDialog from "@/components/orders/CustomerOrderEditDialog";
 import { Link } from "@/i18n/navigation";
@@ -120,11 +121,11 @@ function MessagesThread({ orderId, locale }: { orderId: number; locale: string }
         body: JSON.stringify({ message }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to send");
+      if (!res.ok) throw new Error(localizeError(data.error || "Failed to send", locale));
       setDraft("");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send");
+      setError(err instanceof Error ? err.message : localizeError("Failed to send", locale));
     } finally {
       setIsSending(false);
     }
@@ -274,11 +275,11 @@ export default function OrderDetailPage({
         body: JSON.stringify({ remark: infoDraft.remark }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save");
+      if (!res.ok) throw new Error(localizeError(data.error || "Failed to save", locale));
       setIsEditingInfo(false);
       load();
     } catch (err) {
-      setInfoError(err instanceof Error ? err.message : "Failed to save");
+      setInfoError(err instanceof Error ? err.message : localizeError("Failed to save", locale));
     } finally {
       setIsSavingInfo(false);
     }
@@ -291,10 +292,10 @@ export default function OrderDetailPage({
     try {
       const res = await fetch(`/api/orders/${id}/cancel`, { method: "POST" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to cancel order");
+      if (!res.ok) throw new Error(localizeError(data.error || "Failed to cancel order", locale));
       load();
     } catch (err) {
-      setCancelError(err instanceof Error ? err.message : "Failed to cancel order");
+      setCancelError(err instanceof Error ? err.message : localizeError("Failed to cancel order", locale));
     } finally {
       setIsCancelling(false);
     }
@@ -310,10 +311,10 @@ export default function OrderDetailPage({
         body: JSON.stringify({ accept }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to respond");
+      if (!res.ok) throw new Error(localizeError(data.error || "Failed to respond", locale));
       load();
     } catch (err) {
-      setLineError(err instanceof Error ? err.message : "Failed to respond");
+      setLineError(err instanceof Error ? err.message : localizeError("Failed to respond", locale));
     } finally {
       setRespondingLineId(null);
     }

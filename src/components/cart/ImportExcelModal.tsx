@@ -530,7 +530,7 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
                       <th style={{ textAlign: "left", padding: "0.5rem" }}>{t("import.columnItemCode")}</th>
                       <th style={{ textAlign: "left", padding: "0.5rem" }}>{t("import.columnItemName")}</th>
                       <th style={{ textAlign: "right", padding: "0.5rem" }}>{t("import.columnQuantity")}</th>
-                      <th style={{ textAlign: "right", padding: "0.5rem" }}>Price</th>
+                      <th style={{ textAlign: "right", padding: "0.5rem" }}>{t("import.columnPrice")}</th>
                       <th style={{ textAlign: "right", padding: "0.5rem" }}>%</th>
                     </tr>
                   </thead>
@@ -593,10 +593,10 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
             {notVisible.length > 0 && (
               <div style={{ marginBottom: "1rem", padding: "0.75rem", background: "#FFF7ED", borderRadius: "var(--radius-md)", border: "1px solid #FED7AA" }}>
                 <p style={{ fontWeight: 600, fontSize: "0.8125rem", color: "#9A3412", marginBottom: "0.25rem" }}>
-                  ⚠️ {notVisible.length} item{notVisible.length > 1 ? "s" : ""} not available for your account
+                  ⚠️ {t("import.notVisibleTitle", { count: notVisible.length })}
                 </p>
                 <p style={{ fontSize: "0.75rem", color: "#9A3412", marginBottom: "0.375rem" }}>
-                  These items exist in the system but are not included in your catalog visibility. Please contact your sales representative.
+                  {t("import.notVisibleHint")}
                 </p>
                 <p style={{ fontSize: "0.75rem", fontFamily: "monospace", color: "#9A3412", wordBreak: "break-all" }}>{notVisible.join(", ")}</p>
               </div>
@@ -733,7 +733,7 @@ function ProgramChooser({ lines, draft, excelQty, locale, onPick, programLabelOf
                     <tr style={{ borderBottom: "1px solid var(--color-gray-200, #E2E8F0)", color: "var(--text-secondary)" }}>
                       <th style={{ ...cell, width: 28 }}></th>
                       <th style={{ ...cell, textAlign: "left" }}>{t("import.program")}</th>
-                      <th style={{ ...cell, textAlign: "right" }}>Price</th>
+                      <th style={{ ...cell, textAlign: "right" }}>{t("import.columnPrice")}</th>
                       <th style={{ ...cell, textAlign: "right" }}>%</th>
                     </tr>
                   </thead>

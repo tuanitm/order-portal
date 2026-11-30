@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { localizeError } from "@/lib/i18n/localizeError";
 import Image from "next/image";
 import logo from "@/app/icon.png";
 import { useTranslations, useLocale } from "next-intl";
@@ -51,13 +52,13 @@ export default function LoginPage() {
           return;
         }
         if (res.status === 401) throw new Error(t("auth.invalidCredentials"));
-        throw new Error(data.error || "Login failed");
+        throw new Error(localizeError(data.error || "Login failed", locale));
       }
 
       // The server detects the role: /admin, /sales, /customer — or the change-password page.
       window.location.href = `/${locale}${data.redirect || "/customer"}`;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      setError(err instanceof Error ? err.message : localizeError("Login failed", locale));
     } finally {
       setIsLoading(false);
     }

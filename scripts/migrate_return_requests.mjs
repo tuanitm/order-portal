@@ -57,6 +57,7 @@ await create("return_requests", `CREATE TABLE return_requests (
   sap_card_code VARCHAR(50) NOT NULL,
   card_name VARCHAR(200) NULL,
   return_type VARCHAR(10) NOT NULL DEFAULT '401' COMMENT 'SAP U_SReType: 401 Tra lai hang ban, 402 Giam gia hang ban',
+  brand_code VARCHAR(20) NULL COMMENT 'SAP U_ProdBrand of the lines - one Brand per request',
   doc_date DATE NOT NULL,
   warehouse_code VARCHAR(20) NULL COMMENT 'warehouse the goods come back to',
   reason VARCHAR(100) NULL,
@@ -68,6 +69,13 @@ await create("return_requests", `CREATE TABLE return_requests (
   created_by_label VARCHAR(100) NULL,
   submitted_by INT NULL,
   submitted_at DATETIME NULL,
+  sap_db VARCHAR(50) NULL COMMENT 'HANA schema the SAP links belong to',
+  sap_doc_entry INT NULL COMMENT 'ORRR.DocEntry',
+  sap_doc_num INT NULL COMMENT 'ORRR.DocNum',
+  sap_doc_no VARCHAR(30) NULL COMMENT 'ORRR.U_DocNo (SRR...)',
+  posted_sap_user VARCHAR(50) NULL,
+  posting_at DATETIME NULL COMMENT 'set while being sent to SAP',
+  last_error VARCHAR(2000) NULL COMMENT 'last SAP error',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_rr_doc_number (company_id, doc_number),
@@ -118,6 +126,15 @@ for (const t of ["return_requests", "return_request_lines"]) {
 const hasColumn = async (t, c) => (await q("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?", [t, c])).length > 0;
 for (const [t, c, ddl] of [
   ["return_requests", "return_type", "ALTER TABLE return_requests ADD COLUMN return_type VARCHAR(10) NOT NULL DEFAULT '401' AFTER card_name"],
+  ["return_requests", "brand_code", "ALTER TABLE return_requests ADD COLUMN brand_code VARCHAR(20) NULL AFTER return_type"],
+  // Submit = add to SAP as a Return Request (ORRR).
+  ["return_requests", "sap_db", "ALTER TABLE return_requests ADD COLUMN sap_db VARCHAR(50) NULL COMMENT 'HANA schema the SAP links belong to' AFTER submitted_at"],
+  ["return_requests", "sap_doc_entry", "ALTER TABLE return_requests ADD COLUMN sap_doc_entry INT NULL COMMENT 'ORRR.DocEntry' AFTER sap_db"],
+  ["return_requests", "sap_doc_num", "ALTER TABLE return_requests ADD COLUMN sap_doc_num INT NULL COMMENT 'ORRR.DocNum' AFTER sap_doc_entry"],
+  ["return_requests", "sap_doc_no", "ALTER TABLE return_requests ADD COLUMN sap_doc_no VARCHAR(30) NULL COMMENT 'ORRR.U_DocNo (SRR...)' AFTER sap_doc_num"],
+  ["return_requests", "posted_sap_user", "ALTER TABLE return_requests ADD COLUMN posted_sap_user VARCHAR(50) NULL AFTER sap_doc_no"],
+  ["return_requests", "posting_at", "ALTER TABLE return_requests ADD COLUMN posting_at DATETIME NULL COMMENT 'set while being sent to SAP' AFTER posted_sap_user"],
+  ["return_requests", "last_error", "ALTER TABLE return_requests ADD COLUMN last_error VARCHAR(2000) NULL COMMENT 'last SAP error' AFTER posting_at"],
   ["return_request_lines", "reason_code", "ALTER TABLE return_request_lines ADD COLUMN reason_code VARCHAR(20) NULL AFTER line_notes"],
 ]) {
   if (!(await hasTable(t)) || (await hasColumn(t, c))) continue;

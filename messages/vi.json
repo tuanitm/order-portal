@@ -16,7 +16,9 @@
     "noResults": "Không tìm thấy kết quả",
     "currency": "₫",
     "all": "Tất cả",
-    "row": "Dòng {n}"
+    "row": "Dòng {n}",
+    "decrease": "Giảm",
+    "increase": "Tăng"
   },
   "nav": {
     "home": "Trang chủ",
@@ -165,7 +167,10 @@
     "program": "Chương trình",
     "buyGet": "Mua {buy} tặng {get}",
     "sameItem": "(cùng sản phẩm)",
-    "changePrograms": "Đổi chương trình"
+    "changePrograms": "Đổi chương trình",
+    "notVisibleTitle": "{count} sản phẩm không khả dụng cho tài khoản của bạn",
+    "notVisibleHint": "Các sản phẩm này có trong hệ thống nhưng không nằm trong danh mục hiển thị cho tài khoản của bạn. Vui lòng liên hệ nhân viên kinh doanh phụ trách.",
+    "columnPrice": "Giá"
   },
   "cart": {
     "title": "Giỏ hàng",

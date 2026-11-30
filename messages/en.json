@@ -16,7 +16,9 @@
     "noResults": "No results found",
     "currency": "₫",
     "all": "All",
-    "row": "Row {n}"
+    "row": "Row {n}",
+    "decrease": "Decrease",
+    "increase": "Increase"
   },
   "nav": {
     "home": "Home",
@@ -165,7 +167,10 @@
     "program": "Program",
     "buyGet": "Buy {buy} get {get}",
     "sameItem": "(same item)",
-    "changePrograms": "Change programs"
+    "changePrograms": "Change programs",
+    "notVisibleTitle": "{count, plural, one {# item} other {# items}} not available for your account",
+    "notVisibleHint": "These items exist in the system but are not included in your catalog visibility. Please contact your sales representative.",
+    "columnPrice": "Price"
   },
   "cart": {
     "title": "Shopping Cart",

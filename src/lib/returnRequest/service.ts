@@ -1,11 +1,14 @@
 import { query, queryOne } from "@/lib/db/connection";
-import { getCompanyId } from "@/lib/config";
+import { getCompanyId, isFillOwnerEnabled } from "@/lib/config";
 import type { AdminSession } from "@/lib/auth/adminSession";
-import { getAllowedBrandCodes, getAllowedItemGroupCodes, getOrderAllowedCustomerGroupCodes, groupScopeClause } from "@/lib/adminScope";
+import { getAllowedBrandCodes, getAllowedItemGroupCodes, getOrderAllowedCustomerGroupCodes, groupScopeClause, brandScopeClause } from "@/lib/adminScope";
 import { getAdminWarehouseCodes } from "@/lib/adminWarehouses";
 import { getCustomerForAdmin } from "@/lib/adminOrderCreate";
 import { queryHana, getHanaSchema } from "@/lib/hana/client";
 import { vatRateOf } from "@/lib/arInvoice/service";
+import { getSapClient } from "@/lib/sap-b1/client";
+import { ensureUserSapSession, sapRequestAsUser, SapPasswordInvalidError } from "@/lib/sap-b1/userCredentials";
+import { SapSessionExpiredError } from "@/lib/sap-b1/userSession";
 
 /**
  * Return Request — entered on the portal by System Admin, Accountant and
@@ -24,10 +27,20 @@ import { vatRateOf } from "@/lib/arInvoice/service";
  * minus what other (not cancelled) return requests already return from it.
  *
  * Status: draft (editable by its creator / Super Admin) → submitted (locked) ·
- * cancelled. Data permissions, as in the other modules: customers within the
+ * cancelled. Submit = add it to SAP as a Return Request (ORRR, POST
+ * /ReturnRequest) as the user's own SAP user — only when SAP accepts it does
+ * the request become "submitted" (SAP DocNum + U_DocNo SRR… recorded, and the
+ * portal no. becomes the SRR no.); when SAP refuses it stays a draft with the
+ * error. A request in SAP can't be reopened or cancelled here (do that in SAP). Data permissions, as in the other modules: customers within the
  * user's customer groups / channels; items (typed in AND pulled from an
  * invoice) within their role's Brands and Product Groups — an invoice line
- * outside them is shown but can't be returned.
+ * outside them is shown but can't be returned. Requests are listed / opened
+ * only within the user's Brands (return_requests.brand_code).
+ *
+ * One Brand per Return Request (like orders / AR Invoices): when the lines of
+ * one save span several Brands (OITM.U_ProdBrand), the request is split —
+ * one Return Request per Brand, each with its own lines, totals and only its
+ * own invoices' "ĐCG HĐ …" remarks.
  *
  * Mirrors SAP's own Return Request (ORRR / RRR1, e.g. DocNum 427 SRR261130001):
  * header U_SReType = return type (401 Trả lại hàng bán, 402 Giảm giá hàng bán);
@@ -51,7 +64,7 @@ export function defaultReason(returnType: string, gift = false): string {
 export type ReturnStatus = "draft" | "submitted" | "cancelled";
 
 export class ReturnRequestError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
+  constructor(message: string, public status = 400, public code?: string) { super(message); }
 }
 
 /** Who may use Return Request: System Admin, Admin, Accountant (not Sales). */
@@ -97,6 +110,8 @@ export interface ReturnRequestRow {
   sap_card_code: string;
   card_name: string | null;
   return_type: string;
+  /** SAP U_ProdBrand of the lines (one Brand per request). */
+  brand_code: string | null;
   doc_date: string;
   warehouse_code: string | null;
   reason: string | null;
@@ -107,6 +122,12 @@ export interface ReturnRequestRow {
   created_by: number | null;
   created_by_label: string | null;
   submitted_at: string | null;
+  /** SAP Return Request (ORRR) once submitted. */
+  sap_doc_entry: number | null;
+  sap_doc_num: number | null;
+  sap_doc_no: string | null;
+  posted_sap_user: string | null;
+  last_error: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -134,13 +155,18 @@ export interface ReturnLineRow {
   base_net_price: number | null;
 }
 
-const COLS = `r.id, r.doc_number, r.status, r.sap_card_code, r.card_name, r.return_type, DATE_FORMAT(r.doc_date, '%Y-%m-%d') AS doc_date, r.warehouse_code, r.reason, r.comments,
-  r.total_before_vat, r.vat_sum, r.doc_total, r.created_by, r.created_by_label, r.submitted_at, r.created_at, r.updated_at`;
+const COLS = `r.id, r.doc_number, r.status, r.sap_card_code, r.card_name, r.return_type, r.brand_code, DATE_FORMAT(r.doc_date, '%Y-%m-%d') AS doc_date, r.warehouse_code, r.reason, r.comments,
+  r.total_before_vat, r.vat_sum, r.doc_total, r.created_by, r.created_by_label, r.submitted_at,
+  r.sap_doc_entry, r.sap_doc_num, r.sap_doc_no, r.posted_sap_user, r.last_error, r.created_at, r.updated_at`;
 const LINE_COLS = `line_no, item_code, item_name, uom, quantity, unit_price, vat_group, line_total, line_notes, reason_code, base_doc_entry, base_doc_num, base_doc_no,
   base_num_at_card, base_inv_seri, DATE_FORMAT(base_doc_date, '%Y-%m-%d') AS base_doc_date, base_line_num, base_qty, base_price, base_net_price`;
 
+/** Customer groups / channels AND Brands the user may see (alias r = return_requests, c = customers). */
 async function customerScopeSql(session: AdminSession) {
-  return groupScopeClause(await getOrderAllowedCustomerGroupCodes(session), ["c.cus_grp01", "c.cus_grp02", "c.cus_grp03"]);
+  const cust = groupScopeClause(await getOrderAllowedCustomerGroupCodes(session), ["c.cus_grp01", "c.cus_grp02", "c.cus_grp03"]);
+  const brand = brandScopeClause(getAllowedBrandCodes(session), "r.brand_code");
+  // A request without a brand (no brand on its items) stays visible to everyone in the customer scope.
+  return { sql: `${cust.sql} AND (r.brand_code IS NULL OR r.brand_code = '' OR ${brand.sql})`, params: [...cust.params, ...brand.params] };
 }
 
 /**
@@ -160,14 +186,19 @@ async function itemPermissionSql(session: AdminSession): Promise<string> {
   return parts.join(" AND ");
 }
 
-/** Which of these item codes the user may work with (brands + product groups). */
-async function permittedItems(session: AdminSession, codes: string[]): Promise<Set<string>> {
+/** These items' Brand (U_ProdBrand), and which of them the user may work with (brands + product groups). */
+async function itemInfo(session: AdminSession, codes: string[]): Promise<{ brand: Map<string, string | null>; permitted: Set<string> }> {
   const list = [...new Set(codes.filter(Boolean))];
-  if (!list.length) return new Set();
+  if (!list.length) return { brand: new Map(), permitted: new Set() };
   const perm = await itemPermissionSql(session);
-  if (!perm) return new Set(list);
-  const rows = await queryHana<Record<string, unknown>>(`SELECT I."ItemCode" FROM ${S()}."OITM" I WHERE I."ItemCode" IN (${list.map(lit).join(",")}) AND ${perm}`);
-  return new Set(rows.map((r) => String(r.ItemCode)));
+  const rows = await queryHana<Record<string, unknown>>(
+    `SELECT I."ItemCode", I."U_ProdBrand", ${perm ? `CASE WHEN ${perm} THEN 1 ELSE 0 END` : "1"} AS "OK"
+       FROM ${S()}."OITM" I WHERE I."ItemCode" IN (${list.map(lit).join(",")})`
+  );
+  return {
+    brand: new Map(rows.map((r) => [String(r.ItemCode), str(r.U_ProdBrand)])),
+    permitted: new Set(rows.filter((r) => num(r.OK) === 1).map((r) => String(r.ItemCode))),
+  };
 }
 
 /** SAP's return reasons (@MDM_GE_REASON) for return requests: 401… / 402… / 302… (FOC). */
@@ -234,6 +265,7 @@ export async function getReturnRequest(session: AdminSession, id: number) {
     `SELECT ${LINE_COLS} FROM return_request_lines WHERE company_id = ? AND return_request_id = ? ORDER BY line_no`, [getCompanyId(), id]
   );
   const isOwner = session.isSuperAdmin || (doc.created_by !== null && doc.created_by === session.adminId);
+  const inSap = !!doc.sap_doc_entry;
   // What other requests already return from the same invoice lines (for the "returnable" column).
   const returnedElsewhere = await alreadyReturned(lines.filter((l) => l.base_doc_entry).map((l) => ({ docEntry: Number(l.base_doc_entry), lineNum: Number(l.base_line_num) })), id);
   return {
@@ -242,8 +274,8 @@ export async function getReturnRequest(session: AdminSession, id: number) {
     can: {
       edit: isOwner && doc.status === "draft",
       submit: isOwner && doc.status === "draft",
-      cancel: isOwner && doc.status !== "cancelled",
-      reopen: isOwner && doc.status === "submitted",
+      cancel: isOwner && doc.status !== "cancelled" && !inSap,
+      reopen: isOwner && doc.status === "submitted" && !inSap,
       delete: isOwner && doc.status === "draft",
     },
   };
@@ -294,6 +326,41 @@ export async function searchReturnItems(session: AdminSession, search: string, c
   }));
 }
 
+/**
+ * Excel import of typed-in lines: these item codes (case-insensitive) as
+ * sellable items within the user's Brands and Product Groups, with the
+ * customer's price-list price. Codes not in the result are unknown, not
+ * sellable, or outside the user's permissions — `reasons` says which.
+ */
+export async function resolveReturnItems(session: AdminSession, codes: string[], cardCode: string): Promise<{ items: ReturnItemOption[]; rejected: Record<string, string> }> {
+  guard(session);
+  const list = [...new Set(codes.map((c) => String(c ?? "").trim().toUpperCase()).filter(Boolean))].slice(0, 500);
+  if (!list.length) return { items: [], rejected: {} };
+  const customer = await getCustomerForAdmin(session, cardCode);
+  if (!customer) throw new ReturnRequestError("Choose a customer within your data permissions");
+  const priceList = Number(customer.price_list_num) || 0;
+  const perm = await itemPermissionSql(session);
+  const rows = await queryHana<Record<string, unknown>>(
+    `SELECT I."ItemCode", I."ItemName", I."SalUnitMsr", I."VatGourpSa", I."U_ProdBrand", I."SellItem", I."validFor",
+            ${perm ? `CASE WHEN ${perm} THEN 1 ELSE 0 END` : "1"} AS "OK"${priceList ? `, P."Price"` : ""}
+       FROM ${S()}."OITM" I ${priceList ? `LEFT JOIN ${S()}."ITM1" P ON P."ItemCode" = I."ItemCode" AND P."PriceList" = ${priceList}` : ""}
+      WHERE UPPER(I."ItemCode") IN (${list.map(lit).join(",")})`
+  );
+  const items: ReturnItemOption[] = [];
+  const rejected: Record<string, string> = {};
+  for (const code of list) {
+    const r = rows.find((x) => String(x.ItemCode).toUpperCase() === code);
+    if (!r) { rejected[code] = "item not found in SAP"; continue; }
+    if (String(r.SellItem) !== "Y" || String(r.validFor) !== "Y") { rejected[code] = "item is not sellable / inactive in SAP"; continue; }
+    if (num(r.OK) !== 1) { rejected[code] = "outside your item permissions (Brands / Product Groups)"; continue; }
+    items.push({
+      itemCode: String(r.ItemCode), itemName: String(r.ItemName ?? ""), uom: str(r.SalUnitMsr), vatGroup: str(r.VatGourpSa), brandCode: str(r.U_ProdBrand),
+      price: r.Price === undefined || r.Price === null ? null : num(r.Price),
+    });
+  }
+  return { items, rejected };
+}
+
 export interface InvoiceForReturn {
   docEntry: number; docNum: number; docNo: string | null; numAtCard: string | null; invSeri: string | null; docDate: string | null;
   cardCode: string; cardName: string | null; docTotal: number;
@@ -302,24 +369,34 @@ export interface InvoiceForReturn {
     /** Price per unit before its discount lines. */ price: number;
     /** Price per unit after its contract / promotion discount lines (what the customer paid). */ netPrice: number;
     discountPct: number; gift: boolean; returnedElsewhere: number; returnable: number;
+    /** SAP U_ProdBrand of the item. */ brandCode: string | null;
     /** false = the item is outside the user's Brands / Product Groups — shown, but can't be returned. */
     permitted: boolean;
   }[];
 }
 
 /**
- * Posted (not cancelled) AR Invoices matching what the user typed: U_DocNo
- * (ARR…), NumAtCard, or "<U_InvSeri> <NumAtCard>" / "<U_InvSeri>-<NumAtCard>"
- * (NumAtCard alone can exist in two series). Only customers within the user's
- * scope; at most 20 matches. Lines come back ready to return (see the module note).
+ * Posted (not cancelled) AR Invoices matching what the user typed — several
+ * separated by "," (or ";" / new line), each one a U_DocNo (ARR…), a NumAtCard,
+ * "<U_InvSeri><NumAtCard>" (C26TMV1633) or "<U_InvSeri> <NumAtCard>" /
+ * "<U_InvSeri>-<NumAtCard>" (NumAtCard alone can exist in two series). Only
+ * customers within the user's scope; at most 50 invoices. Lines come back
+ * ready to return (see the module note).
  */
 export async function findInvoicesForReturn(session: AdminSession, raw: string, cardCode?: string | null, exceptRequestId: number | null = null): Promise<InvoiceForReturn[]> {
   guard(session);
-  const v = raw.trim().replace(/\s+/g, " ");
-  if (v.length < 2) return [];
-  const conds = [`H."U_DocNo" = ${lit(v)}`, `H."NumAtCard" = ${lit(v)}`];
-  const m = /^([A-Za-z0-9/]+)[\s\-:]+(\S+)$/.exec(v);
-  if (m) conds.push(`(UPPER(H."U_InvSeri") = ${lit(m[1].toUpperCase())} AND H."NumAtCard" = ${lit(m[2])})`);
+  if (!cardCode?.trim()) throw new ReturnRequestError("Choose the customer first — AR Invoices are searched within that customer");
+  const terms = [...new Set(raw.split(/[,;\n]+/).map((t) => t.trim().replace(/\s+/g, " ")).filter((t) => t.length >= 2))].slice(0, 50);
+  if (!terms.length) return [];
+  const conds: string[] = [];
+  for (const v of terms) {
+    conds.push(`H."U_DocNo" = ${lit(v)}`, `H."NumAtCard" = ${lit(v)}`);
+    const m = /^([A-Za-z0-9/]+)[\s\-:]+(\S+)$/.exec(v);
+    if (m) conds.push(`(UPPER(H."U_InvSeri") = ${lit(m[1].toUpperCase())} AND H."NumAtCard" = ${lit(m[2])})`);
+    // Series and number written together, as on the printed invoice: C26TMV1633 → U_InvSeri C26TMV + NumAtCard 1633.
+    const joined = /^([A-Za-z][A-Za-z0-9/]*?[A-Za-z/])(\d+)$/.exec(v);
+    if (joined && !m) conds.push(`(UPPER(H."U_InvSeri") = ${lit(joined[1].toUpperCase())} AND H."NumAtCard" = ${lit(joined[2])})`);
+  }
   return invoicesWhere(session, `(${conds.join(" OR ")})`, cardCode, exceptRequestId);
 }
 
@@ -332,7 +409,7 @@ async function invoicesByEntries(session: AdminSession, entries: number[], cardC
 
 async function invoicesWhere(session: AdminSession, cond: string, cardCode: string | null | undefined, exceptRequestId: number | null): Promise<InvoiceForReturn[]> {
   const heads = await queryHana<Record<string, unknown>>(
-    `SELECT TOP 20 H."DocEntry", H."DocNum", H."U_DocNo", H."NumAtCard", H."U_InvSeri", H."DocDate", H."CardCode", H."CardName", H."DocTotal"
+    `SELECT TOP 50 H."DocEntry", H."DocNum", H."U_DocNo", H."NumAtCard", H."U_InvSeri", H."DocDate", H."CardCode", H."CardName", H."DocTotal"
        FROM ${S()}."OINV" H
       WHERE H."CANCELED" = 'N' AND ${cond}${cardCode ? ` AND H."CardCode" = ${lit(cardCode)}` : ""}
       ORDER BY H."DocDate" DESC, H."DocEntry" DESC`
@@ -350,7 +427,7 @@ async function invoicesWhere(session: AdminSession, cond: string, cardCode: stri
        FROM ${S()}."INV1" L WHERE L."DocEntry" IN (${entries.join(",")}) ORDER BY L."DocEntry", L."LineNum"`
   );
   const returned = await alreadyReturned(lines.map((l) => ({ docEntry: num(l.DocEntry), lineNum: num(l.LineNum) })), exceptRequestId);
-  const allowedItems = await permittedItems(session, lines.map((l) => String(l.ItemCode)));
+  const items = await itemInfo(session, lines.map((l) => String(l.ItemCode)));
   const baseNo = (v: unknown) => { const mm = /^(\d+)-/.exec(String(v ?? "")); return mm ? Number(mm[1]) : null; };
 
   return visible.map((h) => {
@@ -364,23 +441,24 @@ async function invoicesWhere(session: AdminSession, cond: string, cardCode: stri
       if (base === null) continue;
       discountTotalByLine.set(base, (discountTotalByLine.get(base) ?? 0) + num(l.LineTotal)); // negative
     }
-    const items = own.filter((l) => type(l) !== "98" && type(l) !== "20" && num(l.Quantity) > 0);
+    const itemLines = own.filter((l) => type(l) !== "98" && type(l) !== "20" && num(l.Quantity) > 0);
     return {
       docEntry, docNum: num(h.DocNum), docNo: str(h.U_DocNo), numAtCard: str(h.NumAtCard), invSeri: str(h.U_InvSeri), docDate: isoDate(h.DocDate),
       cardCode: String(h.CardCode), cardName: str(h.CardName), docTotal: num(h.DocTotal),
-      lines: items.map((l) => {
+      lines: itemLines.map((l) => {
         const qty = num(l.Quantity);
         const lineNum = num(l.LineNum);
         const gross = num(l.LineTotal);
         const disc = discountTotalByLine.get(lineNum) ?? 0;
         const netPrice = qty ? Math.max(0, (gross + disc) / qty) : 0;
         const done = returned.get(`${docEntry}:${lineNum}`) ?? 0;
-        const permitted = allowedItems.has(String(l.ItemCode));
+        const permitted = items.permitted.has(String(l.ItemCode));
         return {
           lineNum, itemCode: String(l.ItemCode), itemName: str(l.Dscription), uom: str(l.unitMsr) === "NULL" ? null : str(l.unitMsr), quantity: qty,
           vatGroup: str(l.VatGroup), price: num(l.PriceBefDi) || num(l.Price), netPrice: round2(netPrice),
           discountPct: num(l.PriceBefDi) > 0 ? round2((1 - netPrice / num(l.PriceBefDi)) * 100) : 0,
           gift: type(l) === "31" || num(l.Price) === 0, returnedElsewhere: done, returnable: permitted ? Math.max(0, qty - done) : 0, permitted,
+          brandCode: items.brand.get(String(l.ItemCode)) ?? null,
         };
       }),
     };
@@ -399,8 +477,16 @@ async function nextDocNumber(): Promise<string> {
   return `${prefix}${String(num(r?.n) + 1).padStart(3, "0")}`;
 }
 
-/** Create (id = null) or update a draft Return Request — every line checked against SAP (item, invoice line, returnable qty). */
-export async function saveReturnRequest(session: AdminSession, id: number | null, input: ReturnRequestInput): Promise<number> {
+export interface SavedReturnRequest { id: number; docNumber: string; brandCode: string | null; lineCount: number }
+
+/**
+ * Create (id = null) or update a draft Return Request — every line checked
+ * against SAP (item, invoice line, returnable qty). Lines of several Brands
+ * are split into one Return Request per Brand: on an update the request keeps
+ * its own Brand's lines (or the first Brand's) and the other Brands become new
+ * drafts. Returns every request written, the one with `id` (if any) first.
+ */
+export async function saveReturnRequest(session: AdminSession, id: number | null, input: ReturnRequestInput): Promise<SavedReturnRequest[]> {
   guard(session);
   const companyId = getCompanyId();
   let existing: ReturnRequestRow | null = null;
@@ -413,7 +499,10 @@ export async function saveReturnRequest(session: AdminSession, id: number | null
   const customer = input.cardCode?.trim() ? await getCustomerForAdmin(session, input.cardCode.trim()) : null;
   if (!customer) throw new ReturnRequestError("Choose a customer within your data permissions");
   if (!DATE_RE.test(String(input.docDate ?? ""))) throw new ReturnRequestError("Request date is required");
+  if (!String(input.reason ?? "").trim()) throw new ReturnRequestError("Reason is required");
+  if (!String(input.comments ?? "").trim()) throw new ReturnRequestError("Remarks is required");
   const wh = input.warehouseCode?.trim() || null;
+  if (!wh) throw new ReturnRequestError("Return to warehouse is required");
   if (wh && !(await getAdminWarehouseCodes(session)).includes(wh)) throw new ReturnRequestError(`Warehouse ${wh} is not one of your warehouses`);
   const returnType = String(input.returnType ?? "401").trim() || "401";
   if (!RETURN_TYPES.some((t) => t.code === returnType)) throw new ReturnRequestError(`Return type ${returnType} is not 401 or 402`);
@@ -459,6 +548,7 @@ export async function saveReturnRequest(session: AdminSession, id: number | null
       }
       const vat = (l.vatGroup ?? "").trim() || src.vatGroup;
       return {
+        brand: src.brandCode,
         item_code: src.itemCode, item_name: src.itemName, uom: src.uom, quantity, unit_price: unitPrice, vat_group: vat,
         line_total: round2(quantity * unitPrice), line_notes: notes, reason_code: reasonOf(src.gift),
         base_doc_entry: inv.docEntry, base_doc_num: inv.docNum, base_doc_no: inv.docNo, base_num_at_card: inv.numAtCard, base_inv_seri: inv.invSeri,
@@ -468,6 +558,7 @@ export async function saveReturnRequest(session: AdminSession, id: number | null
     const it = typedItems.get(l.itemCode.trim());
     if (!it) throw new ReturnRequestError(`${at}: ${l.itemCode} is not a sellable item within your item permissions (Brands / Product Groups)`);
     return {
+      brand: it.brandCode,
       item_code: it.itemCode, item_name: it.itemName, uom: it.uom, quantity, unit_price: unitPrice, vat_group: (l.vatGroup ?? "").trim() || it.vatGroup,
       line_total: round2(quantity * unitPrice), line_notes: notes, reason_code: reasonOf(unitPrice === 0),
       base_doc_entry: null, base_doc_num: null, base_doc_no: null, base_num_at_card: null, base_inv_seri: null, base_doc_date: null,
@@ -475,40 +566,75 @@ export async function saveReturnRequest(session: AdminSession, id: number | null
     };
   });
 
-  const totalBefore = round2(clean.reduce((t, l) => t + l.line_total, 0));
-  const vatSum = round2(clean.reduce((t, l) => t + (l.line_total * (vatRateOf(l.vat_group) ?? 0)) / 100, 0));
-  const header = [
-    customer.sap_card_code, customer.card_name, returnType, input.docDate, wh,
-    String(input.reason ?? "").trim().slice(0, 100) || null, String(input.comments ?? "").trim().slice(0, 1000) || null,
-    totalBefore, vatSum, round2(totalBefore + vatSum),
-  ];
-  let docId = id;
-  if (docId === null) {
-    const ins = await query<{ insertId: number }>(
-      `INSERT INTO return_requests (company_id, doc_number, status, sap_card_code, card_name, return_type, doc_date, warehouse_code, reason, comments,
-         total_before_vat, vat_sum, doc_total, created_by, created_by_label)
-       VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [companyId, await nextDocNumber(), ...header, session.adminId, session.userid || session.email]
-    );
-    docId = (ins as unknown as { insertId: number }).insertId;
-  } else {
-    await query(
-      `UPDATE return_requests SET sap_card_code = ?, card_name = ?, return_type = ?, doc_date = ?, warehouse_code = ?, reason = ?, comments = ?,
-              total_before_vat = ?, vat_sum = ?, doc_total = ? WHERE company_id = ? AND id = ?`,
-      [...header, companyId, docId]
-    );
+  // One Return Request per Brand (lines keep their order within each).
+  type CleanLine = (typeof clean)[number];
+  const byBrand = new Map<string, CleanLine[]>();
+  for (const l of clean) {
+    const b = l.brand ?? "";
+    if (!byBrand.has(b)) byBrand.set(b, []);
+    byBrand.get(b)!.push(l);
   }
-  await query(`DELETE FROM return_request_lines WHERE company_id = ? AND return_request_id = ?`, [companyId, docId]);
-  for (const [i, l] of clean.entries()) {
-    await query(
-      `INSERT INTO return_request_lines (company_id, return_request_id, line_no, item_code, item_name, uom, quantity, unit_price, vat_group, line_total, line_notes, reason_code,
-         base_doc_entry, base_doc_num, base_doc_no, base_num_at_card, base_inv_seri, base_doc_date, base_line_num, base_qty, base_price, base_net_price)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [companyId, docId, i + 1, l.item_code, l.item_name, l.uom, l.quantity, l.unit_price, l.vat_group, l.line_total, l.line_notes, l.reason_code,
-        l.base_doc_entry, l.base_doc_num, l.base_doc_no, l.base_num_at_card, l.base_inv_seri, l.base_doc_date, l.base_line_num, l.base_qty, l.base_price, l.base_net_price]
-    );
+  const brandKeys = [...byBrand.keys()];
+  // The request being edited keeps its own Brand's lines (else the first Brand's).
+  const keep = existing && byBrand.has(existing.brand_code ?? "") ? existing.brand_code ?? "" : brandKeys[0];
+  const ordered = [keep, ...brandKeys.filter((b) => b !== keep)];
+
+  const allComments = String(input.comments ?? "").trim();
+  const commentsFor = (group: CleanLine[]) => {
+    if (ordered.length === 1) return allComments.slice(0, 1000) || null;
+    // "ĐCG HĐ <invoice> - NGÀY …" remarks only for this request's own invoices; other text stays on every request.
+    const refs = new Set(group.filter((l) => l.base_doc_entry).flatMap((l) => [
+      `${l.base_inv_seri ?? ""}${l.base_num_at_card ?? ""}`.toUpperCase(), String(l.base_doc_no ?? "").toUpperCase(),
+    ]).filter(Boolean));
+    return allComments.split(/\s*;\s*/).filter((part) => {
+      const m = /^ĐCG HĐ\s+(\S+)/i.exec(part);
+      return !m || refs.has(m[1].toUpperCase());
+    }).join("; ").slice(0, 1000) || null;
+  };
+
+  const out: SavedReturnRequest[] = [];
+  for (const [gi, b] of ordered.entries()) {
+    const group = byBrand.get(b)!;
+    const totalBefore = round2(group.reduce((t, l) => t + l.line_total, 0));
+    const vatSum = round2(group.reduce((t, l) => t + (l.line_total * (vatRateOf(l.vat_group) ?? 0)) / 100, 0));
+    const header = [
+      customer.sap_card_code, customer.card_name, returnType, b || null, input.docDate, wh,
+      String(input.reason ?? "").trim().slice(0, 100) || null, commentsFor(group),
+      totalBefore, vatSum, round2(totalBefore + vatSum),
+    ];
+    let docId: number;
+    let docNumber: string;
+    if (gi === 0 && existing) {
+      docId = existing.id;
+      docNumber = existing.doc_number;
+      await query(
+        `UPDATE return_requests SET sap_card_code = ?, card_name = ?, return_type = ?, brand_code = ?, doc_date = ?, warehouse_code = ?, reason = ?, comments = ?,
+                total_before_vat = ?, vat_sum = ?, doc_total = ? WHERE company_id = ? AND id = ?`,
+        [...header, companyId, docId]
+      );
+    } else {
+      docNumber = await nextDocNumber();
+      const ins = await query<{ insertId: number }>(
+        `INSERT INTO return_requests (company_id, doc_number, status, sap_card_code, card_name, return_type, brand_code, doc_date, warehouse_code, reason, comments,
+           total_before_vat, vat_sum, doc_total, created_by, created_by_label)
+         VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [companyId, docNumber, ...header, session.adminId, session.userid || session.email]
+      );
+      docId = (ins as unknown as { insertId: number }).insertId;
+    }
+    await query(`DELETE FROM return_request_lines WHERE company_id = ? AND return_request_id = ?`, [companyId, docId]);
+    for (const [i, l] of group.entries()) {
+      await query(
+        `INSERT INTO return_request_lines (company_id, return_request_id, line_no, item_code, item_name, uom, quantity, unit_price, vat_group, line_total, line_notes, reason_code,
+           base_doc_entry, base_doc_num, base_doc_no, base_num_at_card, base_inv_seri, base_doc_date, base_line_num, base_qty, base_price, base_net_price)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [companyId, docId, i + 1, l.item_code, l.item_name, l.uom, l.quantity, l.unit_price, l.vat_group, l.line_total, l.line_notes, l.reason_code,
+          l.base_doc_entry, l.base_doc_num, l.base_doc_no, l.base_num_at_card, l.base_inv_seri, l.base_doc_date, l.base_line_num, l.base_qty, l.base_price, l.base_net_price]
+      );
+    }
+    out.push({ id: docId, docNumber, brandCode: b || null, lineCount: group.length });
   }
-  return docId;
+  return out;
 }
 
 /** submit (draft → submitted, locked) · reopen (submitted → draft) · cancel (any → cancelled). */
@@ -523,14 +649,17 @@ export async function changeReturnStatus(session: AdminSession, id: number, acti
     // Quantities against the invoices again (another request may have been submitted since).
     const over = detail.lines.find((l) => l.base_doc_entry && num(l.quantity) > num(l.base_qty) - num(l.returned_elsewhere) + 1e-6);
     if (over) throw new ReturnRequestError(`${over.item_code}: only ${num(over.base_qty) - num(over.returned_elsewhere)} can still be returned from ${over.base_doc_no ?? over.base_doc_num} — change the quantity first`, 409);
-    await query(`UPDATE return_requests SET status = 'submitted', submitted_by = ?, submitted_at = NOW() WHERE company_id = ? AND id = ?`, [session.adminId, companyId, id]);
+    if (detail.doc.sap_doc_entry) throw new ReturnRequestError(`Already in SAP as Return Request ${detail.doc.sap_doc_no ?? detail.doc.sap_doc_num}`, 409);
+    await pushToSap(session, detail.doc, detail.lines);
     return "submitted";
   }
   if (action === "reopen") {
+    if (detail.doc.sap_doc_entry) throw new ReturnRequestError(`It is in SAP as Return Request ${detail.doc.sap_doc_no ?? detail.doc.sap_doc_num} — change or cancel it in SAP`, 409);
     if (!detail.can.reopen) throw new ReturnRequestError("Only a submitted Return Request can be reopened, by the person who created it", 409);
     await query(`UPDATE return_requests SET status = 'draft', submitted_by = NULL, submitted_at = NULL WHERE company_id = ? AND id = ?`, [companyId, id]);
     return "draft";
   }
+  if (detail.doc.sap_doc_entry) throw new ReturnRequestError(`It is in SAP as Return Request ${detail.doc.sap_doc_no ?? detail.doc.sap_doc_num} — cancel or close it in SAP`, 409);
   if (!detail.can.cancel) throw new ReturnRequestError("This Return Request can't be cancelled", 409);
   await query(`UPDATE return_requests SET status = 'cancelled' WHERE company_id = ? AND id = ?`, [companyId, id]);
   return "cancelled";
@@ -544,4 +673,138 @@ export async function deleteReturnRequest(session: AdminSession, id: number) {
   const companyId = getCompanyId();
   await query(`DELETE FROM return_request_lines WHERE company_id = ? AND return_request_id = ?`, [companyId, id]);
   await query(`DELETE FROM return_requests WHERE company_id = ? AND id = ?`, [companyId, id]);
+}
+
+// ── SAP (Return Request, ORRR) ──────────────────────────────────────────
+
+function credentialError(e: unknown): never {
+  if (e instanceof SapPasswordInvalidError) throw new ReturnRequestError(e.message, 428, "sap_password_invalid");
+  if (e instanceof SapSessionExpiredError) throw new ReturnRequestError("Save your SAP user and password in My Profile first", 428, "sap_login_required");
+  throw e;
+}
+
+/**
+ * The Service Layer Return Request, as SAP users enter them (ORRR DocNum 408
+ * SRR261127002 / 427 SRR261130001): U_SReType; lines with WhsCode, VatGroup,
+ * Brand (dim 1 = item brand) and Department (dim 2 = the user's department)
+ * cost centers, customer cost center (dim 3) when it exists, U_Reason, and
+ * U_BaseRef / U_BaseLine = the AR. No / invoice LineNum the line came from
+ * (no SAP base link — BaseType stays -1, as in SAP). U_DocNo / U_OrigDocNo
+ * (SRR…), U_DataStatus, U_InvIssue, U_InvTaxCat, U_CusInvFmt, U_GetInv come
+ * from SAP itself (defaults / its own numbering).
+ */
+async function buildSapPayload(session: AdminSession, doc: ReturnRequestRow, lines: ReturnLineRow[]) {
+  const companyId = getCompanyId();
+  const admin = await queryOne<{ department_code: string | null; owner_code: string | null }>(
+    `SELECT department_code, owner_code FROM admin_users WHERE company_id = ? AND id = ?`, [companyId, session.adminId]
+  );
+  const cc3 = (await queryOne<{ ocr_code: string }>(
+    `SELECT ocr_code FROM cost_centers WHERE company_id = ? AND dimension = 3 AND ocr_code = ?`, [companyId, doc.sap_card_code]
+  ))?.ocr_code || undefined;
+  const dept = admin?.department_code || undefined;
+  const sap = getSapClient();
+  const [bp, owner] = await Promise.all([
+    sap.getBusinessPartner(doc.sap_card_code).catch(() => null),
+    isFillOwnerEnabled() ? sap.resolveOrderOwner(admin?.owner_code || null) : Promise.resolve(null),
+  ]);
+  // Item brands (dim 1) from SAP — the request's own brand_code is the same for every line.
+  const brandOf = new Map<string, string | null>();
+  const codes = [...new Set(lines.map((l) => l.item_code))];
+  const rows = await queryHana<Record<string, unknown>>(`SELECT "ItemCode", "U_ProdBrand" FROM ${S()}."OITM" WHERE "ItemCode" IN (${codes.map(lit).join(",")})`);
+  for (const r of rows) brandOf.set(String(r.ItemCode), str(r.U_ProdBrand));
+  const comments = String(doc.comments ?? "");
+  return {
+    CardCode: doc.sap_card_code,
+    DocDate: doc.doc_date,
+    DocDueDate: doc.doc_date,
+    TaxDate: doc.doc_date,
+    Comments: [comments, doc.reason ? `Lý do: ${doc.reason}` : ""].filter(Boolean).join("\n").slice(0, 254) || undefined,
+    JournalMemo: `Return Request - ${doc.sap_card_code}`.slice(0, 50),
+    U_SReType: doc.return_type || "401",
+    U_BPPaymentMethod: "TM/CK",
+    U_InvEmail: bp?.EmailAddress || undefined,
+    U_InvName: (bp?.CardName || doc.card_name || "").slice(0, 200) || undefined,
+    U_InvTaxNo: (bp?.FederalTaxID || "").slice(0, 20) || undefined,
+    U_InvAddress: (bp?.Address || "").slice(0, 200) || undefined,
+    ...(owner ? { DocumentsOwner: owner.employeeId, U_OwnerName: owner.ownerName } : {}),
+    DocumentLines: lines.map((l) => {
+      const brand = brandOf.get(l.item_code) ?? doc.brand_code ?? undefined;
+      return {
+        ItemCode: l.item_code,
+        Quantity: num(l.quantity),
+        UnitPrice: num(l.unit_price),
+        VatGroup: l.vat_group || undefined,
+        WarehouseCode: doc.warehouse_code || undefined,
+        CostingCode: brand || undefined,
+        COGSCostingCode: brand || undefined,
+        CostingCode2: dept,
+        COGSCostingCode2: dept,
+        CostingCode3: cc3,
+        COGSCostingCode3: cc3,
+        U_Reason: l.reason_code || undefined,
+        U_BaseRef: l.base_doc_no || undefined,
+        U_BaseLine: l.base_line_num ?? undefined,
+        U_INVDesc: l.item_name || undefined,
+        FreeText: l.line_notes || undefined,
+      };
+    }),
+  };
+}
+
+/** Add the request to SAP (as the user's own SAP user); on success it becomes "submitted". */
+async function pushToSap(session: AdminSession, doc: ReturnRequestRow, lines: ReturnLineRow[]) {
+  const companyId = getCompanyId();
+  if (!lines.length) throw new ReturnRequestError("Add at least one line");
+  if (!doc.warehouse_code) throw new ReturnRequestError("Choose the warehouse the goods come back to (Return to warehouse) before submitting");
+  if (!doc.reason?.trim() || !doc.comments?.trim()) throw new ReturnRequestError("Reason and Remarks are required");
+
+  let sapUser: string;
+  try {
+    const sess = await ensureUserSapSession(session.adminId!);
+    if (!sess) throw new ReturnRequestError("Save your SAP user and password in My Profile first", 428, "sap_login_required");
+    sapUser = sess.sapUser;
+  } catch (e) {
+    if (e instanceof ReturnRequestError) throw e;
+    credentialError(e);
+  }
+
+  // One push at a time per request (double click / two tabs).
+  const lock = await query<{ affectedRows: number }>(
+    `UPDATE return_requests SET posting_at = NOW() WHERE company_id = ? AND id = ? AND sap_doc_entry IS NULL
+        AND (posting_at IS NULL OR posting_at < NOW() - INTERVAL 2 MINUTE)`, [companyId, doc.id]
+  );
+  if (!(lock as unknown as { affectedRows: number }).affectedRows) throw new ReturnRequestError("This Return Request is being sent to SAP already — wait a moment and reload", 409);
+
+  try {
+    const payload = await buildSapPayload(session, doc, lines);
+    let result: { DocEntry?: number; DocNum?: number };
+    try {
+      result = await sapRequestAsUser<{ DocEntry: number; DocNum: number }>(session.adminId!, "POST", "/ReturnRequest", payload);
+    } catch (e) {
+      if (e instanceof SapPasswordInvalidError || e instanceof SapSessionExpiredError) credentialError(e);
+      const msg = e instanceof Error ? e.message : String(e);
+      await query(`UPDATE return_requests SET last_error = ?, posted_sap_user = ? WHERE company_id = ? AND id = ?`, [msg.slice(0, 2000), sapUser, companyId, doc.id]);
+      throw new ReturnRequestError(`SAP refused the Return Request: ${msg}`, 502, "sap_error");
+    }
+    if (!result?.DocEntry) throw new ReturnRequestError("SAP returned no document", 502, "sap_error");
+    const [h] = await queryHana<Record<string, unknown>>(`SELECT "DocNum", "U_DocNo" FROM ${S()}."ORRR" WHERE "DocEntry" = ${Number(result.DocEntry)}`).catch(() => []);
+    const docNum = h ? num(h.DocNum) : result.DocNum ?? null;
+    const docNo = h ? str(h.U_DocNo) : null;
+    await query(
+      `UPDATE return_requests SET status = 'submitted', submitted_by = ?, submitted_at = NOW(), sap_db = ?, sap_doc_entry = ?, sap_doc_num = ?, sap_doc_no = ?,
+              posted_sap_user = ?, last_error = NULL WHERE company_id = ? AND id = ?`,
+      [session.adminId, getHanaSchema(), result.DocEntry, docNum, docNo, sapUser, companyId, doc.id]
+    );
+    // Portal no. = SAP's no. (SRR…), as on AR Invoice — unless another request already has it.
+    if (docNo) {
+      await query(
+        `UPDATE return_requests r SET r.doc_number = ? WHERE r.company_id = ? AND r.id = ?
+            AND NOT EXISTS (SELECT 1 FROM (SELECT id FROM return_requests WHERE company_id = ? AND doc_number = ?) x WHERE x.id <> ?)`,
+        [docNo, companyId, doc.id, companyId, docNo, doc.id]
+      ).catch((e) => console.warn("[Return Request] keep portal no.:", e));
+    }
+    return { docEntry: result.DocEntry, docNum, docNo };
+  } finally {
+    await query(`UPDATE return_requests SET posting_at = NULL WHERE company_id = ? AND id = ?`, [companyId, doc.id]).catch(() => undefined);
+  }
 }

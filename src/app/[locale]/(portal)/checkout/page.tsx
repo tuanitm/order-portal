@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { localizeError } from "@/lib/i18n/localizeError";
 import { useTranslations, useLocale } from "next-intl";
 import { useCart, calculateFreeQty, calculateExtraFreeQty, getCartLineKey } from "@/hooks/useCart";
 import { Link } from "@/i18n/navigation";
@@ -268,14 +269,14 @@ export default function CheckoutPage() {
 
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Order submission failed");
+        throw new Error(localizeError(data.error || "Order submission failed", locale));
       }
 
       const data: { orders: { orderNumber: string }[] } = await res.json();
       setOrderResult({ orderNumbers: data.orders.map((o) => o.orderNumber) });
       clearCart();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Order submission failed");
+      setError(err instanceof Error ? err.message : localizeError("Order submission failed", locale));
     } finally {
       setIsSubmitting(false);
     }

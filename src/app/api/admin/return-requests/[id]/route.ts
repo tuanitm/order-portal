@@ -24,7 +24,9 @@ async function PUTHandler(request: NextRequest, { params }: Ctx) {
   if (guard.response) return guard.response;
   try {
     const body = (await request.json()) as ReturnRequestInput;
-    return NextResponse.json({ id: await saveReturnRequest(guard.session, await idOf(params), body) });
+    const saved = await saveReturnRequest(guard.session, await idOf(params), body);
+    // Lines of several Brands → one Return Request per Brand; `id` = the first (this one when editing).
+    return NextResponse.json({ id: saved[0].id, requests: saved });
   } catch (error) {
     return rrErrorResponse(error, "Failed to save Return Request");
   }

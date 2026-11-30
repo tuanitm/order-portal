@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { searchCustomersForAdmin } from "@/lib/adminOrderCreate";
 import { getAdminWarehouses } from "@/lib/adminWarehouses";
-import { canUseReturnRequests, findInvoicesForReturn, searchReturnItems, getReturnReasons, RETURN_TYPES, ReturnRequestError } from "@/lib/returnRequest/service";
+import { canUseReturnRequests, findInvoicesForReturn, searchReturnItems, resolveReturnItems, getReturnReasons, RETURN_TYPES, ReturnRequestError } from "@/lib/returnRequest/service";
 import { rrErrorResponse } from "../respond";
 
 /**
@@ -27,6 +27,22 @@ export async function GET(request: NextRequest) {
     }
     const [warehouses, reasons] = await Promise.all([getAdminWarehouses(guard.session).catch(() => []), getReturnReasons()]);
     return NextResponse.json({ warehouses, returnTypes: RETURN_TYPES, reasons });
+  } catch (error) {
+    return rrErrorResponse(error, "Lookup failed");
+  }
+}
+
+/** POST /api/admin/return-requests/lookups { codes: string[], card } — Excel import: the item codes as returnable items (+ why the others aren't). */
+export async function POST(request: NextRequest) {
+  const guard = await requireAdminPermission(request, "return-request");
+  if (guard.response) return guard.response;
+  try {
+    if (!canUseReturnRequests(guard.session)) throw new ReturnRequestError("Return Request is for System Admin, Admin and Accountant users", 403);
+    const body = (await request.json().catch(() => ({}))) as { codes?: unknown; card?: unknown };
+    const codes = Array.isArray(body.codes) ? body.codes.map((c) => String(c ?? "")) : [];
+    if (!String(body.card ?? "").trim()) throw new ReturnRequestError("Choose the customer first");
+    if (codes.length > 500) throw new ReturnRequestError("At most 500 rows per import");
+    return NextResponse.json(await resolveReturnItems(guard.session, codes, String(body.card).trim()));
   } catch (error) {
     return rrErrorResponse(error, "Lookup failed");
   }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations, useLocale } from "next-intl";
+import { localizeError } from "@/lib/i18n/localizeError";
 import type { ProductWithPricing } from "@/types/product";
 import { previewLine, giveawayKeyOf } from "@/lib/orderLinePreview";
 
@@ -74,7 +75,7 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
     (async () => {
       try {
         const meta = await (await fetch(`/api/orders/${order.id}/edit`)).json();
-        if (meta.error) throw new Error(meta.error);
+        if (meta.error) throw new Error(localizeError(meta.error, locale));
         if (!meta.editable) { setError({ text: t("locked") }); setLoading(false); return; }
         setBrand(meta.brand ?? null);
         setBook({ billTo: meta.billTo ?? [], shipTo: meta.shipTo ?? [] });
@@ -173,10 +174,10 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
         }),
       });
       const j = await res.json();
-      if (!res.ok) { setError({ text: j.error || "Failed", problems: j.problems }); return; }
+      if (!res.ok) { setError({ text: localizeError(j.error || "Failed", locale), problems: (j.problems as string[] | undefined)?.map((p) => localizeError(p, locale)) }); return; }
       onSaved(t("saved"));
     } catch {
-      setError({ text: "Network error" });
+      setError({ text: localizeError("Network error", locale) });
     } finally {
       setSaving(false);
     }

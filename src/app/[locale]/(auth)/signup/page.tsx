@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { localizeError } from "@/lib/i18n/localizeError";
 import Image from "next/image";
 import logo from "@/app/icon.png";
 import { useTranslations, useLocale } from "next-intl";
@@ -169,13 +170,13 @@ export default function SignupPage() {
         if (data.error === "otp_cooldown") {
           setOtpCooldown(data.waitSeconds || 60);
         }
-        throw new Error(data.message || "Failed to send OTP");
+        throw new Error(localizeError(data.message || "Failed to send OTP", locale));
       }
       setStep("otp");
       setOtpCooldown(60);
       setTimeout(() => otpInputRefs.current[0]?.focus(), 100);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send OTP");
+      setError(err instanceof Error ? err.message : localizeError("Failed to send OTP", locale));
     } finally {
       setOtpSending(false);
     }
@@ -324,11 +325,11 @@ export default function SignupPage() {
       }
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Signup failed");
+        throw new Error(localizeError(data.error || "Signup failed", locale));
       }
       setStep("complete");
     } catch (err) {
-      setOtpError(err instanceof Error ? err.message : "Signup failed");
+      setOtpError(err instanceof Error ? err.message : localizeError("Signup failed", locale));
     } finally {
       setIsLoading(false);
     }
