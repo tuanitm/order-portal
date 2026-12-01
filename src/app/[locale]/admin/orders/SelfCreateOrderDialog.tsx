@@ -35,6 +35,11 @@ interface CustomerRow {
   supervisor_code: string | null;
 }
 
+/** SAP's BP e-mail as the order email field shows it: every address, ";"-separated. */
+function emailsForField(v: string | null | undefined): string {
+  return (v ?? "").split(/[;,\s]+/).map((e) => e.trim()).filter((e) => e.includes("@")).join("; ").slice(0, 100);
+}
+
 interface CustomerDetail {
   customer: CustomerRow;
   billTo: { name: string; address: string | null }[];
@@ -417,7 +422,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
    * otherwise the customer's SAP defaults are used. Returns the chosen
    * warehouse, or null if the customer can't be used.
    */
-  const loadCustomer = async (cardCode: string, prefer?: Partial<Pick<DuplicateSource, "billTo" | "shipTo" | "warehouse" | "supervisor">>) => {
+  const loadCustomer = async (cardCode: string, prefer?: Partial<Pick<DuplicateSource, "billTo" | "shipTo" | "warehouse" | "supervisor" | "contactEmail">>) => {
     setError(null);
     const res = await fetch(`/api/admin/orders/create/customers/${encodeURIComponent(cardCode)}`);
     const d: CustomerDetail = await res.json();
@@ -442,6 +447,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
     setWarehouse(wh);
     const sup = [prefer?.supervisor, c.supervisor_code].find((code) => code && d.supervisors.some((x) => x.code === code));
     setSupervisor(sup ?? "");
+    // Order (e-invoice) email: a duplicated order's own, else the customer's SAP email(s), all of them, "a;b".
+    if (!editOrder) setContactEmail(prefer?.contactEmail?.trim() || emailsForField(c.email) || emailsForField(d.login?.email) || "");
     return wh;
   };
 
@@ -691,7 +698,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
       const payload = {
         customer: detail.customer.sap_card_code, warehouse, billTo: billTo || null, shipTo: shipTo || null,
         supervisor: supervisor || null, remark,
-        ...(editOrder ? { contactPhone, contactEmail: contactEmail.trim() || null } : {}),
+        contactEmail: contactEmail.trim() || null,
+        ...(editOrder ? { contactPhone } : {}),
         lines: lines.map((l) => ({ sapItemCode: l.product.sapItemCode, quantity: l.qty, promotionCode: l.promotionCode, giveawayKey: l.giveawayKey })),
       };
       if (editOrder) {
@@ -893,6 +901,14 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                   </select>
                   {detail && shipTo && <div style={hint}>{addressOf(detail.shipTo, shipTo) || "—"}</div>}
                 </div>
+
+                {/* Order email = SAP Electronic Invoice email (U_InvEmail) */}
+                <div style={{ gridColumn: "span 2", minWidth: 0 }}>
+                  <span style={label}>Email (E-invoice)</span>
+                  <input type="text" inputMode="email" style={field} value={contactEmail} maxLength={100} disabled={!detail}
+                    placeholder="tuan@gmail.com; trongtri@yahoo.com" onChange={(e) => setContactEmail(e.target.value)} />
+                  <div style={hint}>Separate several emails with &quot;;&quot; — e.g. tuan@gmail.com; trongtri@yahoo.com; minhuy@imv.com.vn</div>
+                </div>
                 </>)}
               </div>
               {editOrder && (
@@ -921,7 +937,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                   </div>
                   <div style={{ width: 280 }}>
                     <span style={label}>Email</span>
-                    <input type="email" style={field} value={contactEmail} maxLength={255} placeholder="name@example.com" onChange={(e) => setContactEmail(e.target.value)} />
+                    <input type="text" inputMode="email" style={field} value={contactEmail} maxLength={100} placeholder="tuan@gmail.com; trongtri@yahoo.com" onChange={(e) => setContactEmail(e.target.value)} />
+                    <div style={hint}>E-invoice email(s), separated by &quot;;&quot; — e.g. tuan@gmail.com; trongtri@yahoo.com; minhuy@imv.com.vn</div>
                   </div>
                 </div>
               )}

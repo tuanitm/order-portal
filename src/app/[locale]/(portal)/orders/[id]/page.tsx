@@ -409,7 +409,7 @@ export default function OrderDetailPage({
                   <div>
                     <div style={{ fontSize: "0.75rem", color: "var(--text-tertiary)", marginBottom: "0.25rem" }}>{t("checkout.contactPhone")} · {t("checkout.contactEmail")}</div>
                     <div style={{ fontWeight: 600 }}>{order.contact_phone || "—"} · {order.contact_email || "—"}</div>
-                    <div style={{ fontSize: "0.72rem", color: "var(--text-tertiary)", marginTop: 2 }}>{t("checkout.contactLockedHint")}</div>
+                    <div style={{ fontSize: "0.72rem", color: "var(--text-tertiary)", marginTop: 2 }}>{t("checkout.contactPlacedHint")}</div>
                   </div>
                   <div style={{ fontSize: "0.75rem", color: "var(--text-tertiary)" }}>{t("checkout.addressChangeHint")}</div>
                   <div>

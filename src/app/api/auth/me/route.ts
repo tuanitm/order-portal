@@ -1,3 +1,4 @@
+import { allEmails } from "@/lib/customerContact";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { queryOne } from "@/lib/db/connection";
@@ -32,8 +33,8 @@ export async function GET(request: NextRequest) {
       );
       address = customer?.address ?? null;
       bpPhone = customer?.phone?.trim() || null;
-      // SAP's BP e-mail field may hold several addresses ("a@x.vn; b@x.vn") — checkout takes the first.
-      bpEmail = customer?.email?.split(/[;,\s]+/).map((e) => e.trim()).find((e) => e.includes("@")) || null;
+      // SAP's BP e-mail field may hold several addresses ("a@x.vn; b@x.vn") — all kept, as "a@x.vn;b@x.vn".
+      bpEmail = allEmails(customer?.email);
     }
 
     // `phone` / `email` (the portal user's own login) are left as-is; `bpPhone` /

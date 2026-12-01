@@ -67,7 +67,7 @@ export default function CheckoutPage() {
   const [error, setError] = useState("");
 
   // Prefill from the customer's own BP master data (SAP customer master).
-  // Name is display-only (the server takes it from SAP); phone/email stay editable.
+  // Name and phone are display-only (the server takes them from SAP); the email is editable.
   useEffect(() => {
     fetch("/api/auth/me")
       .then((res) => (res.ok ? res.json() : null))
@@ -240,6 +240,7 @@ export default function CheckoutPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           billToCode,
+          contactEmail,
           shipToCode,
           remark,
           language: locale,
@@ -411,8 +412,9 @@ export default function CheckoutPage() {
                   <label className="input-label" htmlFor="contactEmail">
                     {t("checkout.contactEmail")}
                   </label>
-                  <input type="email" className="input" id="contactEmail" value={contactEmail} readOnly aria-readonly="true"
-                    style={{ background: "var(--bg-secondary, #F8FAFC)", cursor: "default" }} placeholder="—" />
+                  <input type="text" inputMode="email" autoComplete="email" className="input" id="contactEmail" value={contactEmail}
+                    maxLength={100} onChange={(e) => setContactEmail(e.target.value)} placeholder="tuan@gmail.com; trongtri@yahoo.com" />
+                  <div style={{ fontSize: "0.75rem", color: "var(--text-tertiary)", marginTop: "0.25rem" }}>{t("checkout.contactEmailHint")}</div>
                 </div>
               </div>
               <div style={{ fontSize: "0.75rem", color: "var(--text-tertiary)", marginTop: "-0.5rem" }}>{t("checkout.contactLockedHint")}</div>

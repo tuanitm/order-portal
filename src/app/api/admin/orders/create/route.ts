@@ -1,4 +1,4 @@
-import { firstEmail } from "@/lib/customerContact";
+import { allEmails, cleanOrderEmails } from "@/lib/customerContact";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { query, queryOne } from "@/lib/db/connection";
@@ -37,10 +37,14 @@ async function POSTHandler(request: NextRequest) {
 
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
-  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, lines } = body as {
+  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, lines, contactEmail } = body as {
     customer?: string; warehouse?: string; billTo?: string | null; shipTo?: string | null;
     supervisor?: string | null; remark?: string | null; lines?: SelfCreateLineRequest[];
+    /** Order (Electronic Invoice) email, "a@x.vn;b@y.vn"; omitted/empty = the customer's SAP email. */
+    contactEmail?: string | null;
   };
+  const typedEmail = cleanOrderEmails(contactEmail);
+  if (!typedEmail.ok) return NextResponse.json({ error: typedEmail.error }, { status: 400 });
 
   if (!cardCode) return NextResponse.json({ error: "Select a customer" }, { status: 400 });
   if (!warehouse) return NextResponse.json({ error: "Select a warehouse" }, { status: 400 });
@@ -101,7 +105,7 @@ async function POSTHandler(request: NextRequest) {
         customerName: customer.card_name || customer.sap_card_code,
         deliveryAddress: shipping?.full_address ?? null,
         contactPhone: customer.phone?.trim() || "",
-        contactEmail: firstEmail(customer.email) || firstEmail(login?.email) || null,
+        contactEmail: typedEmail.value || allEmails(customer.email) || allEmails(login?.email) || null,
         remark: remark?.trim() || null,
         language: login?.language ?? "vi",
         createdByAdminId: session.adminId,

@@ -1,4 +1,4 @@
-import { getCustomerContact } from "@/lib/customerContact";
+import { cleanOrderEmails, getCustomerContact, ORDER_EMAIL_EXAMPLE } from "@/lib/customerContact";
 import { NextRequest, NextResponse } from "next/server";
 import { queryOne, query } from "@/lib/db/connection";
 import { createOrdersFromLines, type OrderLineInput } from "@/lib/orderCreate";
@@ -41,21 +41,34 @@ async function POSTHandler(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { billToCode, shipToCode, remark, lines, language } = body as {
+    const { billToCode, shipToCode, remark, lines, language, contactEmail } = body as {
       billToCode: string;
       shipToCode: string;
       remark: string;
       lines: OrderLineInput[];
       language: "vi" | "en";
+      /** Order (Electronic Invoice) email(s), "a@x.vn;b@y.vn"; empty = the customer's SAP email. */
+      contactEmail?: string | null;
     };
+    const typedEmail = cleanOrderEmails(contactEmail);
+    if (!typedEmail.ok) {
+      return NextResponse.json(
+        { error: language === "en"
+            ? `Invalid email: ${typedEmail.error}`
+            : `Email không hợp lệ. Nhiều email cách nhau bằng dấu ";" — ví dụ: ${ORDER_EMAIL_EXAMPLE}` },
+        { status: 400 }
+      );
+    }
 
     // Validate required fields
     if (!lines || lines.length === 0) {
       return NextResponse.json({ error: "Missing required fields: lines" }, { status: 400 });
     }
 
-    // Contact phone / email: from the customer master (customers.phone / .email),
-    // never from the browser — the customer can't change them; staff can, on the order.
+    // Contact phone: from the customer master (customers.phone), never from the
+    // browser. Email: what the customer typed at checkout (one or more, ";"
+    // separated — the Electronic Invoice is sent to all of them), else the
+    // customer master's. Staff can change both later, on the order.
     const contact = await getCustomerContact(user.sapCardCode, { phone: user.phone, email: user.email });
 
     // Only the customer's own SAP addresses are accepted — the address text
@@ -77,7 +90,7 @@ async function POSTHandler(request: NextRequest) {
         companyId, userId: user.id, sapCardCode: user.sapCardCode || null,
         // From SAP, never from the browser — must match the customer master.
         customerName: sapCustomerName || user.sapCardName || user.fullName,
-        deliveryAddress: shipTo.address, contactPhone: contact.phone ?? "", contactEmail: contact.email,
+        deliveryAddress: shipTo.address, contactPhone: contact.phone ?? "", contactEmail: typedEmail.value || contact.email,
         remark: remark || null, language: language === "en" ? "en" : "vi",
         billToCode: billTo.name, billingAddress: billTo.address, shipToCode: shipTo.name,
       },

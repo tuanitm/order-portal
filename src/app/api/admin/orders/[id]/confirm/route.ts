@@ -40,6 +40,8 @@ interface OrderRow {
   /** Invoice UDFs (U_InvName / U_InvTaxNo / U_InvAddress / U_BPPhone) — see the SAP payload below. */
   customer_name: string | null;
   contact_phone: string | null;
+  /** Order email(s), "a@x.vn;b@y.vn" → U_InvEmail (Electronic Invoice email). */
+  contact_email: string | null;
   billing_address: string | null;
   bill_to_full_address: string | null;
   customer_mst_code: string | null;
@@ -247,7 +249,7 @@ async function POSTHandler(
             COALESCE(u.sap_cus_grp02, c.cus_grp02) AS sap_cus_grp02,
             COALESCE(u.sap_cus_grp03, c.cus_grp03) AS sap_cus_grp03,
             o.bill_to_code, o.ship_to_code, o.supervisor_code,
-            o.customer_name, o.contact_phone, o.billing_address,
+            o.customer_name, o.contact_phone, o.contact_email, o.billing_address,
             ca.full_address AS bill_to_full_address, COALESCE(c.mst_code, u.mst_code) AS customer_mst_code
      FROM orders o
      LEFT JOIN users u ON u.company_id = o.company_id AND u.id = o.user_id
@@ -975,7 +977,14 @@ async function POSTHandler(
     ...contractLines,
     ...promotionLines,
     ...giftLines.map(buildGiftLine),
-  ];
+  ].map((dl) => ({
+    ...dl,
+    // Every line always carries a shelf-life range: the customer's Required Shelf Life when one
+    // applies (set above), else 0–100 (any batch), as the SAP client fills it. Left out, Service
+    // Layer stores 0–0 and SAP's stock check rejects the line (181001701 "Insufficient stock at lines").
+    U_ReqSLFrom: typeof dl.U_ReqSLFrom === "number" ? dl.U_ReqSLFrom : 0,
+    U_ReqSLTo: typeof dl.U_ReqSLTo === "number" ? dl.U_ReqSLTo : 100,
+  }));
 
   const sap = getSapClient();
 
@@ -1016,7 +1025,9 @@ async function POSTHandler(
     // "Y" only if at least one Promotion Discount line is actually
     // being pushed — left unset otherwise, not forced to "N".
     U_GetPMStatus: promotionLines.length > 0 ? "Y" : undefined,
-    U_InvEmail: businessPartner?.EmailAddress || undefined,
+    // Electronic Invoice email(s): the order's own email — one or more
+    // addresses separated by ";" (SAP field size 100) — else the BP's.
+    U_InvEmail: (order.contact_email?.trim() || businessPartner?.EmailAddress?.trim() || "").slice(0, 100) || undefined,
     U_BPPaymentMethod: "TM/CK",
     // Invoice fields from the ORDER's own data (falling back to the SAP BP
     // master when the order has none). Sizes from /UserFieldsMD on ORDR:

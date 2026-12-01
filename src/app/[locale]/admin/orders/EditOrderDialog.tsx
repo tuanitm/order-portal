@@ -203,7 +203,7 @@ export default function EditOrderDialog({
             </div>
             <div>
               <label style={label}>Email</label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={255} placeholder="name@example.com" style={field} />
+              <input type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={100} placeholder="tuan@gmail.com; trongtri@yahoo.com" title={'E-invoice email(s) — separate with ";", e.g. tuan@gmail.com; trongtri@yahoo.com; minhuy@imv.com.vn'} style={field} />
             </div>
             <div>
               <label style={label}>Remark</label>
