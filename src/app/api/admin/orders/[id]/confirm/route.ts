@@ -560,6 +560,9 @@ async function POSTHandler(
     );
   }
 
+  /** U_AvailQty for a goods line: this warehouse's live available qty (never below 0). */
+  const availQtyFor = (itemCode: string) => Math.max(0, Math.round((availabilityByItem.get(itemCode) ?? 0) * 1e6) / 1e6);
+
   const adjustments: { sapItemCode: string; from: number; to: number }[] = [];
   const cappedLines = allLines.map((l) => {
     const availableQty = availabilityByItem.get(l.sap_item_code) ?? 0;
@@ -788,8 +791,14 @@ async function POSTHandler(
       // Required remaining shelf-life % range for this (customer, item) —
       // see customer_require_shelflife. Omitted on either side the same
       // way the other fields are when there's nothing applicable.
-      U_ReqSLFrom: requiredShelfLifeByItem.get(l.sap_item_code)?.from ?? undefined,
-      U_ReqSLTo: requiredShelfLifeByItem.get(l.sap_item_code)?.to ?? undefined,
+      // No rule for this (customer, item) → 0–100 (any batch), as the SAP client fills it.
+      // Left out, Service Layer stores 0–0 and SAP's stock check (181001701 "Insufficient
+      // stock at lines") finds no batch within that range.
+      U_ReqSLFrom: requiredShelfLifeByItem.get(l.sap_item_code)?.from ?? 0,
+      U_ReqSLTo: requiredShelfLifeByItem.get(l.sap_item_code)?.to ?? 100,
+      // Live available qty (the same number the push was just capped to), as the SAP
+      // client fills it — SAP's stock check (181001701) compares Quantity against it.
+      U_AvailQty: availQtyFor(l.sap_item_code),
       VatGroup: l.vat_group || undefined,
       // U_SONo deliberately omitted — it mirrors the header's own U_DocNo
       // (see createDraftSalesOrder's call below), which SAP generates
@@ -901,8 +910,14 @@ async function POSTHandler(
       COGSCostingCode2: departmentCode,
       CostingCode3: customerCostCenterCode,
       COGSCostingCode3: customerCostCenterCode,
-      U_ReqSLFrom: requiredShelfLifeByItem.get(l.sap_item_code)?.from ?? undefined,
-      U_ReqSLTo: requiredShelfLifeByItem.get(l.sap_item_code)?.to ?? undefined,
+      // No rule for this (customer, item) → 0–100 (any batch), as the SAP client fills it.
+      // Left out, Service Layer stores 0–0 and SAP's stock check (181001701 "Insufficient
+      // stock at lines") finds no batch within that range.
+      U_ReqSLFrom: requiredShelfLifeByItem.get(l.sap_item_code)?.from ?? 0,
+      U_ReqSLTo: requiredShelfLifeByItem.get(l.sap_item_code)?.to ?? 100,
+      // Live available qty (the same number the push was just capped to), as the SAP
+      // client fills it — SAP's stock check (181001701) compares Quantity against it.
+      U_AvailQty: availQtyFor(l.sap_item_code),
       VatGroup: l.vat_group || undefined,
       // U_SONo deliberately omitted — it mirrors the header's own U_DocNo
       // (see createDraftSalesOrder's call below), which SAP generates

@@ -243,7 +243,7 @@ export async function createOrdersFromLines(header: OrderHeaderInput, lines: Ord
           companyId, orderNumber, header.userId, header.sapCardCode, header.createdByAdminId ?? null,
           header.warehouseCode ?? null, header.billToCode ?? null, header.billingAddress ?? null,
           header.shipToCode ?? null, header.supervisorCode ?? null, header.supervisorName ?? null,
-          header.customerName, header.deliveryAddress || null, header.contactPhone, header.contactEmail || null,
+          header.customerName, header.deliveryAddress || null, (header.contactPhone ?? "").trim().slice(0, 50), header.contactEmail || null,
           group.subtotal, group.discountTotal, group.grandTotal, header.remark || null, header.language === "en" ? "en" : "vi",
         ]
       );

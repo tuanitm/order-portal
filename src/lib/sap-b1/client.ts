@@ -342,6 +342,13 @@ export interface SapSalesOrderDraft {
     /** Required remaining shelf-life % range (UDFs) — see customer_require_shelflife. */
     U_ReqSLFrom?: number;
     U_ReqSLTo?: number;
+    /**
+     * "Available Qty." (UDF) — the warehouse's available qty for this item at
+     * push time, as the SAP client form fills it. SAP's stock check (error
+     * 181001701 "Insufficient stock at lines") compares Quantity against it;
+     * left out, Service Layer stores 0 and every line is rejected.
+     */
+    U_AvailQty?: number;
     /** NOT the RDR1 SQL column name (VatPrcnt) — "VatGroup" IS the real
      * Service Layer property, confirmed empirically. Only set explicitly
      * on Contract/Promotion Discount lines, whose own item master VatGroup
