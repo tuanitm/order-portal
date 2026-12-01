@@ -1,3 +1,4 @@
+import { isStrongPassword, WEAK_PASSWORD_ERROR } from "@/lib/passwordPolicy";
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { query, queryOne } from "@/lib/db/connection";
@@ -24,8 +25,9 @@ async function POSTHandler(request: NextRequest) {
   if (typeof currentPassword !== "string" || typeof newPassword !== "string") {
     return NextResponse.json({ error: "currentPassword and newPassword are required" }, { status: 400 });
   }
-  if (newPassword.length < 6) {
-    return NextResponse.json({ error: "New password must be at least 6 characters" }, { status: 400 });
+  // At least 6 characters, letters and numbers (src/lib/passwordPolicy.ts).
+  if (!isStrongPassword(newPassword)) {
+    return NextResponse.json({ error: WEAK_PASSWORD_ERROR }, { status: 400 });
   }
 
   const companyId = getCompanyId();

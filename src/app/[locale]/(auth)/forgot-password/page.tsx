@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { localizeError } from "@/lib/i18n/localizeError";
 import { useTranslations, useLocale } from "next-intl";
 import { Link } from "@/i18n/navigation";
+import { isStrongPassword, PASSWORD_MIN_LENGTH } from "@/lib/passwordPolicy";
 
 type Step = "email" | "otp" | "newPassword" | "success";
 
@@ -111,7 +112,7 @@ export default function ForgotPasswordPage() {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (newPassword.length < 6) { setError(t("auth.passwordMin")); return; }
+    if (!isStrongPassword(newPassword)) { setError(t("auth.passwordWeak")); return; }
     if (newPassword !== confirmNewPassword) { setError(t("auth.passwordMismatch")); return; }
     setIsLoading(true);
 
@@ -189,7 +190,10 @@ export default function ForgotPasswordPage() {
               <label className="input-label" htmlFor="newPassword">{t("auth.newPassword")}</label>
               <input type="password" className="input" id="newPassword" value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)} placeholder="••••••••"
-                required minLength={6} autoComplete="new-password" />
+                required minLength={PASSWORD_MIN_LENGTH} autoComplete="new-password" />
+              <div style={{ fontSize: "0.75rem", marginTop: "0.25rem", color: newPassword && !isStrongPassword(newPassword) ? "#B45309" : "var(--text-tertiary, #94A3B8)" }}>
+                {t("auth.passwordRule")}
+              </div>
             </div>
 
             <div className="input-group">

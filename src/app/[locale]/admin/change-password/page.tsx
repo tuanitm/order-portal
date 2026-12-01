@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { styles, btn } from "../adminUi";
 import { useAdminSession, useStaffBase } from "../layout";
+import { isStrongPassword, WEAK_PASSWORD_ERROR } from "@/lib/passwordPolicy";
 
 /**
  * Self-service account settings for the currently logged-in admin (root or
@@ -202,8 +203,8 @@ export default function ChangePasswordPage() {
       setError("All fields are required");
       return;
     }
-    if (newPassword.length < 6) {
-      setError("New password must be at least 6 characters");
+    if (!isStrongPassword(newPassword)) {
+      setError(WEAK_PASSWORD_ERROR);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -316,6 +317,9 @@ export default function ChangePasswordPage() {
                   onChange={(e) => setNewPassword(e.target.value)}
                   autoComplete="new-password"
                 />
+                <div style={{ fontSize: "0.72rem", marginTop: "0.25rem", color: newPassword && !isStrongPassword(newPassword) ? "#B45309" : "var(--text-tertiary, #94A3B8)" }}>
+                  At least 6 characters, with letters and numbers — e.g. Minhviet2026 or Minhviet@2026
+                </div>
               </div>
               <div>
                 <label style={{ display: "block", fontSize: "0.75rem", fontWeight: 600, marginBottom: "0.25rem", color: "var(--text-secondary, #64748B)" }}>

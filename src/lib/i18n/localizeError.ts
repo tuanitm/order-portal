@@ -52,6 +52,7 @@ const EXACT: Record<string, string> = {
   "currentPassword and newPassword are required": "Vui lòng nhập mật khẩu hiện tại và mật khẩu mới",
   "New password must be at least 6 characters": "Mật khẩu mới phải có ít nhất 6 ký tự",
   "Password must be at least 6 characters": "Mật khẩu phải có ít nhất 6 ký tự",
+  "Password must be at least 6 characters and include both letters and numbers (e.g. Minhviet2026)": "Mật khẩu phải có ít nhất 6 ký tự, gồm cả chữ và số (ví dụ Minhviet2026)",
   "Account not found": "Không tìm thấy tài khoản",
   "Current password is incorrect": "Mật khẩu hiện tại không đúng",
   "resetToken and newPassword are required": "Vui lòng nhập mật khẩu mới",

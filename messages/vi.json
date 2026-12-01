@@ -70,6 +70,8 @@
     "emailOrPhone": "Email hoặc Số điện thoại",
     "passwordRequired": "Vui lòng nhập mật khẩu",
     "passwordMin": "Mật khẩu phải có ít nhất 6 ký tự",
+    "passwordWeak": "Mật khẩu phải có ít nhất 6 ký tự, gồm cả chữ và số",
+    "passwordRule": "Ít nhất 6 ký tự, gồm cả chữ và số — ví dụ Minhviet2026 hoặc Minhviet@2026",
     "passwordMismatch": "Mật khẩu xác nhận không khớp",
     "invalidEmail": "Email không hợp lệ",
     "invalidPhone": "Số điện thoại không hợp lệ",

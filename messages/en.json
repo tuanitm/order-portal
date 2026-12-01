@@ -70,6 +70,8 @@
     "emailOrPhone": "Email or Phone Number",
     "passwordRequired": "Please enter your password",
     "passwordMin": "Password must be at least 6 characters",
+    "passwordWeak": "Password must be at least 6 characters and include both letters and numbers",
+    "passwordRule": "At least 6 characters, with letters and numbers — e.g. Minhviet2026 or Minhviet@2026",
     "passwordMismatch": "Passwords do not match",
     "invalidEmail": "Invalid email address",
     "invalidPhone": "Invalid phone number",

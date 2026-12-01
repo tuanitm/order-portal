@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { localizeError } from "@/lib/i18n/localizeError";
 import { useTranslations, useLocale } from "next-intl";
+import { isStrongPassword, PASSWORD_MIN_LENGTH } from "@/lib/passwordPolicy";
 
 export default function ChangePasswordPage() {
   const t = useTranslations();
@@ -23,8 +24,8 @@ export default function ChangePasswordPage() {
       setError(t("auth.passwordRequired"));
       return;
     }
-    if (newPassword.length < 6) {
-      setError(t("auth.passwordMin"));
+    if (!isStrongPassword(newPassword)) {
+      setError(t("auth.passwordWeak"));
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -95,8 +96,11 @@ export default function ChangePasswordPage() {
               <input
                 type="password" className="input" id="newPassword"
                 value={newPassword} onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="••••••••" autoComplete="new-password" minLength={6}
+                placeholder="••••••••" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH}
               />
+              <div style={{ fontSize: "0.75rem", marginTop: "0.25rem", color: newPassword && !isStrongPassword(newPassword) ? "#B45309" : "var(--text-tertiary, #94A3B8)" }}>
+                {t("auth.passwordRule")}
+              </div>
             </div>
 
             <div className="input-group">
