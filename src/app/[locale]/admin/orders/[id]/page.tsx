@@ -6,6 +6,7 @@ import { styles, btn, Badge, BackLink, SyncButton, ORDER_STATUS_LABELS, orderSta
 import SelfCreateOrderDialog, { type DuplicateSource } from "../SelfCreateOrderDialog";
 import { useStaffBase, useAdminSession } from "../../layout";
 import EditOrderDialog from "../EditOrderDialog";
+import ExportOrderDialog from "../ExportOrderDialog";
 import { useFloatingScroll, useColumnWidths } from "../../tableTools";
 import { VN_TIME_ZONE } from "@/lib/vnTime";
 
@@ -29,6 +30,8 @@ interface OrderDetail {
   delivery_address: string | null; contact_phone: string | null; contact_email?: string | null; subtotal: string; discount_total: string;
   grand_total: string; remark: string | null; status: string; sap_doc_entry: number | null;
   sap_doc_num: number | null; sap_so_number: string | null; created_at: string;
+  /** SO date chosen at "create order" (YYYY-MM-DD) → SAP DocDate; null = the push date. */
+  doc_date?: string | null;
   sap_card_code: string | null; sap_card_name: string | null;
   warehouse_code: string | null;
   /** Set on orders an admin created with "Self create" (see schema.sql). */
@@ -69,6 +72,19 @@ interface OrderLine {
   /** SAP VAT group of the item (e.g. S08) and its rate in % — null when unknown. */
   vat_group: string | null;
   vat_rate: number | null;
+  /** SAP line Reason (U_Reason) + its name; FOC value (U_FOCPrice / U_FOCLineTotal) — see lib/orderReasons.ts. */
+  reason_code?: string | null;
+  reason_name?: string | null;
+  foc_price?: string | null;
+  foc_line_total?: string | null;
+}
+
+const FOC_CODES = new Set(["302001", "302002", "302003"]);
+const isFocLine = (l: { reason_code?: string | null }) => !!l.reason_code && FOC_CODES.has(l.reason_code);
+/** A FOC line's U_FOCLineTotal for its Cfm Qty — same rule as the SAP push (lib/orderReasons.ts focLineTotalFor). */
+function focTotalOf(l: OrderLine): number {
+  if (l.foc_line_total != null && Number(l.confirm_qty) === Number(l.quantity)) return Math.round(Number(l.foc_line_total));
+  return Math.round(Number(l.foc_price ?? 0) * Number(l.confirm_qty));
 }
 
 /** VAT on a line: Line Total (before tax) x rate, rounded to whole VND — same rule as the storefront order page. */
@@ -298,10 +314,11 @@ function ConfirmQtyInput({ line, onSave }: { line: OrderLine; onSave: (lineId: n
 }
 
 // Order lines table — column order and starting widths (px); the user can drag each header edge (remembered in this browser).
-const LINE_COLS = ["Item Code", "Item Name", "Avail Qty", "Qty", "Cfm Qty", "Uom", "Base Price", "STD Disc %", "CT Disc %", "PM Disc %", "Unit Price", "Line Total", "VAT"] as const;
+const LINE_COLS = ["Item Code", "Item Name", "Avail Qty", "Qty", "Cfm Qty", "Uom", "Base Price", "STD Disc %", "CT Disc %", "PM Disc %", "Unit Price", "Line Total", "VAT", "Reason", "FOC Price", "FOC Total"] as const;
 const LINE_COL_WIDTH: Record<string, number> = {
   "Item Code": 120, "Item Name": 320, "Avail Qty": 90, "Qty": 80, "Cfm Qty": 130, "Uom": 70, "Base Price": 110,
   "STD Disc %": 85, "CT Disc %": 85, "PM Disc %": 85, "Unit Price": 110, "Line Total": 120, "VAT": 140,
+  "Reason": 170, "FOC Price": 110, "FOC Total": 120,
 };
 
 export default function AdminOrderDetailPage() {
@@ -310,12 +327,20 @@ export default function AdminOrderDetailPage() {
   const params = useParams<{ id: string; locale: string }>();
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [lines, setLines] = useState<OrderLine[]>([]);
+  // Reason / FOC Price / FOC Total columns only when a line has a reason (Settings → FOC customers).
+  const hasReasons = lines.some((l) => !!l.reason_code);
+  // FOC order (a line has a Reason): Reason / FOC Price / FOC Total instead of Cfm Qty and the STD / CT / PM Disc % columns.
+  const FOC_HIDDEN: readonly string[] = ["Cfm Qty", "STD Disc %", "CT Disc %", "PM Disc %"];
+  const shownCols = hasReasons
+    ? LINE_COLS.filter((c) => !FOC_HIDDEN.includes(c))
+    : LINE_COLS.filter((c) => c !== "Reason" && c !== "FOC Price" && c !== "FOC Total");
   const [isSaving, setIsSaving] = useState(false);
   const [duplicateFrom, setDuplicateFrom] = useState<DuplicateSource | null>(null);
   const [fullEditFrom, setFullEditFrom] = useState<DuplicateSource | null>(null);
   const staffBase = useStaffBase();
   const me = useAdminSession();
   const [editOpen, setEditOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   // Warehouse stock check — "Warehouse Visibility" dropdown (the warehouses
   // THIS order's customer can see) plus a live (uncached) per-item Avail
@@ -569,6 +594,10 @@ export default function AdminOrderDetailPage() {
           quantity: forEdit && l.customer_confirm_status === "accepted" ? Number(l.confirm_qty) : Number(l.quantity),
           promotionCode: l.promotion_code,
           giveawayKey: gift ? `${l.giveaway_promotion_code ?? ""}::${gift.sap_item_code}` : null,
+          reasonCode: l.reason_code ?? null,
+          focPrice: isFocLine(l) && l.foc_price != null ? Number(l.foc_price) : null,
+          // Edit keeps the saved FOC Total only for the same quantity; Duplicate recomputes it.
+          focLineTotal: forEdit && isFocLine(l) && l.foc_line_total != null && Number(l.confirm_qty) === Number(l.quantity) ? Number(l.foc_line_total) : null,
         };
       }).filter((l) => l.quantity > 0),
     };
@@ -584,6 +613,13 @@ export default function AdminOrderDetailPage() {
       style={btn("secondary", isSaving)}
     >
       ⧉ Duplicate
+    </button>
+  );
+  // "Export": the order in the SAP Sales Order layout (SAL_SO01), as PDF or Excel.
+  const exportButton = (
+    <button type="button" onClick={() => setExportOpen(true)} style={btn("secondary")}
+      title="Export this order in the SAP Sales Order layout (SAL_SO01) — PDF or Excel">
+      ⤓ Export
     </button>
   );
 
@@ -615,7 +651,7 @@ export default function AdminOrderDetailPage() {
         <div style={{ ...styles.cardPadded }}>
           <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginBottom: "1rem", flexWrap: "wrap" }}>
             <Badge {...orderStatusDisplay(order.status, order.ar_status)} />
-            {TERMINAL_STATUSES.includes(order.status) && duplicateButton}
+            {TERMINAL_STATUSES.includes(order.status) && <>{exportButton}{duplicateButton}</>}
             {!TERMINAL_STATUSES.includes(order.status) && (
               <>
                 <select
@@ -665,6 +701,7 @@ export default function AdminOrderDetailPage() {
                 )}
                 {/* A confirmed SAP Sales Order (Adm Confirmed) is cancelled in SAP too — Admin / Accountant /
                     System Admin, not once AR Approved (the server re-checks: open, nothing delivered / invoiced). */}
+                {exportButton}
                 {duplicateButton}
                 {(() => {
                   const isSapSalesOrder = (order.status === "approved" || !!order.sap_so_number) && (arApproved || !canCancelSo);
@@ -787,6 +824,7 @@ export default function AdminOrderDetailPage() {
             {order.bill_to_code && <div><strong>Bill to ({order.bill_to_code}):</strong> {order.billing_address || "—"}</div>}
             <div><strong>Phone:</strong> {order.contact_phone || "—"}</div>
             <div><strong>Email:</strong> {order.contact_email || "—"}</div>
+            {order.doc_date && <div><strong>SO date:</strong> {order.doc_date.split("-").reverse().join("/")}</div>}
             {order.supervisor_code && <div><strong>Sales supervisor:</strong> {order.supervisor_name || order.supervisor_code}</div>}
             <div><strong>Remark:</strong> {order.remark || "—"}</div>
             {order.created_by_admin_id && <div><strong>Created by:</strong> {order.created_by_admin_email || `admin #${order.created_by_admin_id}`} (Self create)</div>}
@@ -802,11 +840,11 @@ export default function AdminOrderDetailPage() {
             </button>
           </div>
           <div ref={linesScroll.wrapRef} onScroll={linesScroll.onWrapScroll} style={{ overflowX: "auto", scrollbarWidth: "none" }}>
-            <table ref={linesScroll.tableRef} style={{ ...styles.table, tableLayout: "fixed", width: LINE_COLS.reduce((t, c) => t + lineCols.widthOf(c), 0) }}>
-              <colgroup>{LINE_COLS.map((c) => <col key={c} style={{ width: lineCols.widthOf(c) }} />)}</colgroup>
+            <table ref={linesScroll.tableRef} style={{ ...styles.table, tableLayout: "fixed", width: shownCols.reduce((t, c) => t + lineCols.widthOf(c), 0) }}>
+              <colgroup>{shownCols.map((c) => <col key={c} style={{ width: lineCols.widthOf(c) }} />)}</colgroup>
               <thead>
                 <tr>
-                  {LINE_COLS.map((c) => (
+                  {shownCols.map((c) => (
                     <th key={c} style={{ ...styles.th, position: "relative", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c}>
                       {c}
                       {lineCols.handle(c)}
@@ -855,7 +893,7 @@ export default function AdminOrderDetailPage() {
                       )}
                     </td>
                     <td style={styles.td}>{formatQty(l.quantity)}</td>
-                    <td style={styles.td}>
+                    {!hasReasons && <td style={styles.td}>
                       {l.is_gift_line || isPushedToSap ? (
                         // Once the order is in SAP, quantities change through Edit order + Update SAP only.
                         // Free item quantity is derived from its buy line's
@@ -880,9 +918,10 @@ export default function AdminOrderDetailPage() {
                           {l.customer_confirm_status === "pending" && "Pending"}
                         </div>
                       )}
-                    </td>
+                    </td>}
                     <td style={styles.td}>{l.uom}</td>
                     <td style={styles.td}>{formatPrice(l.base_unit_price)}</td>
+                    {!hasReasons && <>
                     <td style={styles.td}>
                       {formatDisc(l.period_disc_pct) ?? <em style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</em>}
                     </td>
@@ -892,6 +931,7 @@ export default function AdminOrderDetailPage() {
                     <td style={styles.td}>
                       {formatDisc(l.promo_disc_pct) ?? <em style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</em>}
                     </td>
+                    </>}
                     <td style={styles.td}>{formatPrice(l.unit_price)}</td>
                     <td style={styles.td}>{formatPrice(l.line_total)}</td>
                     <td style={{ ...styles.td, whiteSpace: "nowrap" }} title={l.vat_group ? `VAT group ${l.vat_group}` : "No VAT group / rate"}>
@@ -901,6 +941,16 @@ export default function AdminOrderDetailPage() {
                         <>{formatPrice(String(lineVat(l)))} ({l.vat_rate}%)</>
                       )}
                     </td>
+                    {hasReasons && <>
+                    <td style={{ ...styles.td, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={l.reason_code ? `${l.reason_code} — ${l.reason_name ?? ""}` : undefined}>
+                      {l.reason_code ? (
+                        <>{isFocLine(l) && <span style={{ fontSize: "0.6875rem", fontWeight: 700, color: "#92400E", background: "#FEF3C7", borderRadius: "var(--radius-sm)", padding: "1px 6px", marginRight: 4 }}>FOC</span>}
+                          {l.reason_code}{l.reason_name ? ` - ${l.reason_name}` : ""}</>
+                      ) : <em style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</em>}
+                    </td>
+                    <td style={styles.td}>{isFocLine(l) ? formatPrice(String(Math.round(Number(l.foc_price ?? 0)))) : <em style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</em>}</td>
+                    <td style={{ ...styles.td, fontWeight: isFocLine(l) ? 600 : undefined }}>{isFocLine(l) ? formatPrice(String(focTotalOf(l))) : <em style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</em>}</td>
+                    </>}
                   </tr>
                 ))}
               </tbody>
@@ -912,6 +962,7 @@ export default function AdminOrderDetailPage() {
                     cfm: ls.reduce((t, l) => t + Number(l.confirm_qty || 0), 0),
                     total: ls.reduce((t, l) => t + Number(l.line_total || 0), 0),
                     vat: ls.reduce((t, l) => t + (lineVat(l) ?? 0), 0),
+                    foc: ls.reduce((t, l) => t + (isFocLine(l) ? focTotalOf(l) : 0), 0),
                   });
                   const buy = sum(lines.filter((l) => !l.is_gift_line));
                   const gifts = lines.filter((l) => !!l.is_gift_line);
@@ -925,10 +976,11 @@ export default function AdminOrderDetailPage() {
                     const value: Record<string, string> = {
                       "Item Name": r.label, "Qty": formatQty(r.s.qty), "Cfm Qty": formatQty(r.s.cfm),
                       "Line Total": formatPrice(String(r.s.total)), "VAT": formatPrice(String(r.s.vat)),
+                      ...(r.s.foc > 0 ? { "FOC Total": formatPrice(String(r.s.foc)) } : {}),
                     };
                     return (
                       <tr key={r.key}>
-                        {LINE_COLS.map((c) => (
+                        {shownCols.map((c) => (
                           <td key={c} title={value[c]} style={{
                             ...styles.td, fontWeight: 800, whiteSpace: "nowrap", background: r.bg,
                             borderTop: i === 0 ? "2px solid var(--color-gray-200, #E2E8F0)" : undefined,
@@ -1007,6 +1059,8 @@ export default function AdminOrderDetailPage() {
           onCreated={() => undefined}
         />
       )}
+
+      {exportOpen && <ExportOrderDialog orderId={order.id} onClose={() => setExportOpen(false)} />}
     </div>
   );
 }

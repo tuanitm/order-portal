@@ -7,6 +7,7 @@ import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { recordOrderStatus, notifyCustomerOfStatusChange } from "@/lib/orderHistory";
 import { isOrderInAdminScope } from "@/lib/adminScope";
 import { getVatRates } from "@/lib/vatRates";
+import { getOrderReasons } from "@/lib/orderReasons";
 import { audited } from "@/lib/auditLog";
 
 // 'cancelled' is deliberately excluded — cancelling can mean deleting the
@@ -61,7 +62,15 @@ export async function GET(
   // VAT % from the item's SAP VAT group (null = unknown). The page computes the
   // amounts itself from line_total, so they follow Cfm Qty edits immediately.
   const vatRates = await getVatRates();
-  const lines = sortOrderLines(rawLines).map((l) => ({ ...l, vat_rate: l.vat_group ? vatRates.get(l.vat_group) ?? null : null }));
+  // Line Reason names (SAP "@MDM_GE_REASON") — only looked up when a line has a reason.
+  const reasonNames = new Map<string, string>();
+  if (rawLines.some((l) => (l as { reason_code?: string | null }).reason_code)) {
+    for (const r of await getOrderReasons().catch(() => [])) reasonNames.set(r.code, r.name);
+  }
+  const lines = sortOrderLines(rawLines).map((l) => {
+    const reason = (l as { reason_code?: string | null }).reason_code ?? null;
+    return { ...l, vat_rate: l.vat_group ? vatRates.get(l.vat_group) ?? null : null, reason_name: reason ? reasonNames.get(reason) ?? null : null };
+  });
 
   // Opened → this order's NEW marker / inbox notifications (approved / rejected …) are read.
   if (guard.session.adminId) await markNotificationsRead(guard.session.adminId, { orderId }).catch(() => undefined);

@@ -1,4 +1,6 @@
-import { allEmails, cleanOrderEmails } from "@/lib/customerContact";
+import { allEmails } from "@/lib/customerContact";
+import { backDateError, getAllowBackDate, orderDocDateReady } from "@/lib/backDate";
+import { vnToday } from "@/lib/vnTime";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { query, queryOne } from "@/lib/db/connection";
@@ -12,8 +14,10 @@ import {
   getOrderWarehouses,
   priceItemsForCustomer,
   buildOrderLines,
+  lineRequestKey,
   type SelfCreateLineRequest,
 } from "@/lib/adminOrderCreate";
+import { checkLineReasons, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError } from "@/lib/orderReasons";
 
 const MAX_LINES = 300;
 
@@ -37,14 +41,26 @@ async function POSTHandler(request: NextRequest) {
 
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
-  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, lines, contactEmail } = body as {
+  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, lines, docDate: rawDocDate } = body as {
     customer?: string; warehouse?: string; billTo?: string | null; shipTo?: string | null;
     supervisor?: string | null; remark?: string | null; lines?: SelfCreateLineRequest[];
-    /** Order (Electronic Invoice) email, "a@x.vn;b@y.vn"; omitted/empty = the customer's SAP email. */
-    contactEmail?: string | null;
+    /** SO date (YYYY-MM-DD) → SAP DocDate; omitted = today. */
+    docDate?: string | null;
   };
-  const typedEmail = cleanOrderEmails(contactEmail);
-  if (!typedEmail.ok) return NextResponse.json({ error: typedEmail.error }, { status: 400 });
+
+  // SO date: Settings → "SO AR RR back date" off = today or later only.
+  const docDate = String(rawDocDate ?? "").trim() || vnToday();
+  {
+    const d = new Date(`${docDate}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(docDate) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== docDate) {
+      return NextResponse.json({ error: "SO date must be a valid date" }, { status: 400 });
+    }
+    const err = backDateError("SO date", docDate, await getAllowBackDate());
+    if (err) return NextResponse.json({ error: err }, { status: 400 });
+    if (docDate !== vnToday() && !(await orderDocDateReady())) {
+      return NextResponse.json({ error: "Choosing an SO date other than today needs a database update first: node scripts/migrate_back_date.mjs --apply" }, { status: 409 });
+    }
+  }
 
   if (!cardCode) return NextResponse.json({ error: "Select a customer" }, { status: 400 });
   if (!warehouse) return NextResponse.json({ error: "Select a warehouse" }, { status: 400 });
@@ -52,14 +68,29 @@ async function POSTHandler(request: NextRequest) {
   if (lines.length > MAX_LINES) return NextResponse.json({ error: `At most ${MAX_LINES} items per order` }, { status: 400 });
   const codes = lines.map((l) => String(l?.sapItemCode ?? "").trim());
   if (codes.some((c) => !c)) return NextResponse.json({ error: "Every line needs an item" }, { status: 400 });
-  // The same item may be on the order twice with different programs (Import Excel split) — not with the same ones.
-  const lineKeys = lines.map((l, i) => `${codes[i].toUpperCase()}|${l.promotionCode ?? ""}|${l.giveawayKey ?? ""}`);
+  // The same item may be on the order twice with different programs (Import Excel split) or
+  // reasons (sale + FOC) — not with the same ones.
+  const lineKeys = lines.map((l, i) => lineRequestKey({ ...l, sapItemCode: codes[i] }));
   const dupIdx = lineKeys.findIndex((k, i) => lineKeys.indexOf(k) !== i);
-  if (dupIdx >= 0) return NextResponse.json({ error: `${codes[dupIdx]} is on the order twice with the same programs — change its quantity instead` }, { status: 400 });
+  if (dupIdx >= 0) return NextResponse.json({ error: `${codes[dupIdx]} is on the order twice with the same programs and reason — change its quantity instead` }, { status: 400 });
+  // Line Reason / FOC (U_Reason, U_FOCPrice, U_FOCLineTotal) — Sales and Admin only.
+  if (lines.some((l) => l?.reasonCode) && !canEnterOrderReasons(session)) {
+    return NextResponse.json({ error: REASON_INPUT_ERROR }, { status: 403 });
+  }
+  try {
+    const reasonProblems = await checkLineReasons(lines.map((l, i) => ({ ...l, sapItemCode: codes[i] })));
+    if (reasonProblems.length) return NextResponse.json({ error: "Some lines can't be ordered", problems: reasonProblems }, { status: 400 });
+  } catch {
+    return NextResponse.json({ error: "Could not read SAP's reason list (@MDM_GE_REASON) — try again" }, { status: 502 });
+  }
 
   const companyId = getCompanyId();
   const customer = await getCustomerForAdmin(session, cardCode);
   if (!customer) return NextResponse.json({ error: "Customer not found" }, { status: 404 });
+  // Reason / FOC lines only for Settings → FOC customers.
+  if (lines.some((l) => l?.reasonCode) && !(await isFocCustomer(customer.sap_card_code))) {
+    return NextResponse.json({ error: focCustomerError(customer.sap_card_code) }, { status: 403 });
+  }
   if (!customer.is_enabled) {
     return NextResponse.json({ error: `${customer.sap_card_code} is blocked (SAP Customers → Enable) — no orders can be created for it` }, { status: 403 });
   }
@@ -105,7 +136,8 @@ async function POSTHandler(request: NextRequest) {
         customerName: customer.card_name || customer.sap_card_code,
         deliveryAddress: shipping?.full_address ?? null,
         contactPhone: customer.phone?.trim() || "",
-        contactEmail: typedEmail.value || allEmails(customer.email) || allEmails(login?.email) || null,
+        // Phone / email are always the customer master's (customers.phone / customers.email) — staff can't change them.
+        contactEmail: allEmails(customer.email) || null,
         remark: remark?.trim() || null,
         language: login?.language ?? "vi",
         createdByAdminId: session.adminId,
@@ -118,6 +150,13 @@ async function POSTHandler(request: NextRequest) {
       },
       orderLines
     );
+    // The chosen SO date (SAP DocDate on push). Before the migration only today is possible — nothing to store.
+    if (created.length > 0 && (await orderDocDateReady())) {
+      await query(
+        `UPDATE orders SET doc_date = ? WHERE company_id = ? AND id IN (${created.map(() => "?").join(",")})`,
+        [docDate, companyId, ...created.map((o) => o.orderId)]
+      );
+    }
 
     await logAuditEvent({
       actorType: "admin", actorId: session.adminId, actorLabel: session.email,

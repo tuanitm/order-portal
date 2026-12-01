@@ -34,6 +34,8 @@ export const ALL_ADMIN_PERMISSIONS = [
   "ar-invoice",
   // Return Request entered on the portal (lines typed in or pulled from posted SAP AR Invoices).
   "return-request",
+  // Transfer Request (SAP Inventory Transfer Request) — Sales portal only (role kind "sales").
+  "transfer-request",
 ] as const;
 
 export type AdminPermission = (typeof ALL_ADMIN_PERMISSIONS)[number];

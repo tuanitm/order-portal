@@ -12,6 +12,7 @@ import {
   type PricingContext,
 } from "@/lib/pricing/productPricing";
 import type { OrderLineInput } from "@/lib/orderCreate";
+import { isFocReason } from "@/lib/orderReasons";
 import type { ProductWithPricing } from "@/types/product";
 
 /**
@@ -182,7 +183,18 @@ export interface SelfCreateLineRequest {
   promotionCode?: string | null;
   /** `${code}::${giveItemCode}` of a giveawayOptions entry; omitted = the best match, "none" = no gift. */
   giveawayKey?: string | null;
+  /** SAP line Reason (U_Reason, "@MDM_GE_REASON" code) — checked by checkLineReasons. */
+  reasonCode?: string | null;
+  /** FOC line: U_FOCPrice (omitted = the price-list price) and U_FOCLineTotal (omitted = FOC Price x qty). */
+  focPrice?: number | null;
+  focLineTotal?: number | null;
 }
+
+/** One line per item + programs + reason (the same item may be on an order as a sale and as FOC). */
+export const lineRequestKey = (l: Pick<SelfCreateLineRequest, "sapItemCode" | "promotionCode" | "giveawayKey" | "reasonCode">) =>
+  isFocReason(l.reasonCode)
+    ? `${l.sapItemCode.toUpperCase()}|FOC:${l.reasonCode}`
+    : `${l.sapItemCode.toUpperCase()}|${l.promotionCode ?? ""}|${l.giveawayKey ?? ""}|${l.reasonCode ?? ""}`;
 
 export const giveawayKeyOf = (o: { code: string | null; giveItemCode: string }) => `${o.code ?? ""}::${o.giveItemCode}`;
 
@@ -219,6 +231,22 @@ export function buildOrderLines(
       continue;
     }
 
+    const name = p.itemNameVi || p.itemNameEn || p.sapItemCode;
+    const reasonCode = r.reasonCode ? String(r.reasonCode) : null;
+    // FOC: free of charge — Unit Price 0, no discount, no promotion / gift program;
+    // its value goes to U_FOCPrice / U_FOCLineTotal (price-list price by default).
+    if (isFocReason(reasonCode)) {
+      const focPrice = Math.round(r.focPrice !== null && r.focPrice !== undefined ? Number(r.focPrice) : p.listPrice ?? p.basePrice);
+      const focLineTotal = Math.round(r.focLineTotal !== null && r.focLineTotal !== undefined ? Number(r.focLineTotal) : focPrice * quantity);
+      lines.push({
+        sapItemCode: p.sapItemCode, itemName: name, quantity, uom: p.uom || "PCS",
+        unitPrice: 0, originalPrice: 0, discountPercent: 0,
+        periodDiscPct: 0, contractDiscPct: 0, promoDiscPct: 0,
+        reasonCode, focPrice, focLineTotal,
+      });
+      continue;
+    }
+
     const promo = (r.promotionCode && p.promotionOptions.find((o) => o.code === r.promotionCode)) || p.promotionOptions[0];
     const promoPct = promo ? Number(promo.pct) : 0;
     const combined = p.contractDiscPct + promoPct;
@@ -227,7 +255,6 @@ export function buildOrderLines(
       ? undefined
       : (r.giveawayKey && p.giveawayOptions.find((o) => giveawayKeyOf(o) === r.giveawayKey)) || p.giveawayOptions[0];
     const freeQty = giveaway ? freeQtyFor(quantity, giveaway.buyQty, giveaway.giveQty) : 0;
-    const name = p.itemNameVi || p.itemNameEn || p.sapItemCode;
 
     lines.push({
       sapItemCode: p.sapItemCode,
@@ -245,6 +272,7 @@ export function buildOrderLines(
       giveawayCode: freeQty > 0 ? giveaway?.code ?? undefined : undefined,
       giveawayName: freeQty > 0 ? giveaway?.name ?? undefined : undefined,
       ...(freeQty > 0 ? { promoBuyQty: giveaway!.buyQty, promoGiveQty: giveaway!.giveQty } : {}),
+      reasonCode,
     });
     // Promotion "case c": the same program also gives the bought item itself —
     // listed first, before the other free item.

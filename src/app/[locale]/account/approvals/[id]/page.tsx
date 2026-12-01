@@ -51,6 +51,8 @@ interface Detail {
       item: string; name: string | null; qty: number; uom: string | null; basePrice: number;
       stdPct: number; ctPct: number; pmPct: number; pmCode: string | null; pmName: string | null;
       unitPrice: number; total: number; vat: number; vatPct: number | null; gift: boolean;
+      /** Line Reason (U_Reason) and FOC value (U_FOCPrice / U_FOCLineTotal). */
+      reasonCode?: string | null; reasonName?: string | null; focPrice?: number | null; focTotal?: number | null;
     }[];
   };
   sap: {
@@ -98,7 +100,10 @@ type OrderLine = Detail["order"]["lines"][number];
 const LINE_COL_WIDTH: Record<string, number> = {
   "Item Code": 110, "Item Name": 260, Qty: 70, Uom: 70, "Base Price": 100, "STD Disc %": 85, "CT Disc %": 85,
   "PM Code": 120, "PM Disc %": 85, "Unit Price": 100, "Line Total": 115, VAT: 130,
+  Reason: 200, "FOC Price": 105, "FOC Total": 115,
 };
+/** SAP Reasons that make a line free of charge (Unit Price 0, value in U_FOCPrice / U_FOCLineTotal). */
+const FOC_REASONS = new Set(["302001", "302002", "302003"]);
 
 interface PromotionRule {
   sellingItem: string | null; sellingItemName: string | null; sellingGroup: string | null;
@@ -192,8 +197,13 @@ function OrderLinesTable({ lines, docEntry }: { lines: OrderLine[]; docEntry: nu
   const [promo, setPromo] = useState<string | null>(null);
   const closePromo = useCallback(() => setPromo(null), []);
   const scroll = useFloatingScroll();
-  const cols = ["Item Code", "Item Name", "Qty", "Uom", "Base Price", "STD Disc %", "CT Disc %",
-    ...(lines.some((l) => l.pmCode) ? ["PM Code"] : []), "PM Disc %", "Unit Price", "Line Total", "VAT"];
+  // FOC order (a line has a Reason): Reason / FOC Price / FOC Total instead of the STD / CT / PM Disc % columns.
+  const isFocOrder = lines.some((l) => l.reasonCode);
+  const cols = isFocOrder
+    ? ["Item Code", "Item Name", "Qty", "Uom", "Base Price", ...(lines.some((l) => l.pmCode) ? ["PM Code"] : []),
+       "Unit Price", "Line Total", "VAT", "Reason", "FOC Price", "FOC Total"]
+    : ["Item Code", "Item Name", "Qty", "Uom", "Base Price", "STD Disc %", "CT Disc %",
+       ...(lines.some((l) => l.pmCode) ? ["PM Code"] : []), "PM Disc %", "Unit Price", "Line Total", "VAT"];
   const [widths, setWidths] = useState<Record<string, number>>({});
   const widthOf = (c: string) => widths[c] ?? LINE_COL_WIDTH[c] ?? 100;
   const startResize = (c: string) => (e: ReactMouseEvent) => {
@@ -206,7 +216,7 @@ function OrderLinesTable({ lines, docEntry }: { lines: OrderLine[]; docEntry: nu
     window.addEventListener("mouseup", up);
     document.body.style.cursor = "col-resize";
   };
-  const right = (c: string) => !["Item Code", "Item Name", "Uom", "PM Code"].includes(c);
+  const right = (c: string) => !["Item Code", "Item Name", "Uom", "PM Code", "Reason"].includes(c);
   const dash = <span style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</span>;
   const pct = (v: number) => (v ? `${Number(v.toFixed(2))}%` : dash);
   const cell = (l: OrderLine, c: string): ReactNode => {
@@ -228,6 +238,14 @@ function OrderLinesTable({ lines, docEntry }: { lines: OrderLine[]; docEntry: nu
       case "Unit Price": return money(l.unitPrice);
       case "Line Total": return <strong>{money(l.total)}</strong>;
       case "VAT": return l.vatPct === null ? "—" : <>{money(l.vat)} ({Number(l.vatPct)}%)</>;
+      case "Reason": return l.reasonCode ? (
+        <span title={`${l.reasonCode}${l.reasonName ? ` - ${l.reasonName}` : ""}`}>
+          {FOC_REASONS.has(l.reasonCode) && <span style={{ fontSize: "0.6875rem", fontWeight: 700, color: "#92400E", background: "#FEF3C7", borderRadius: 4, padding: "1px 6px", marginRight: 4 }}>FOC</span>}
+          {l.reasonCode}{l.reasonName ? ` - ${l.reasonName}` : ""}
+        </span>
+      ) : dash;
+      case "FOC Price": return l.reasonCode && FOC_REASONS.has(l.reasonCode) ? money(l.focPrice ?? 0) : dash;
+      case "FOC Total": return l.reasonCode && FOC_REASONS.has(l.reasonCode) ? <strong>{money(l.focTotal ?? 0)}</strong> : dash;
     }
     return null;
   };

@@ -586,6 +586,9 @@ CREATE TABLE IF NOT EXISTS orders (
   -- SAP-generated Sales Order number (U_DocNo, e.g. "SOO261015001") — filled
   -- by the sync-status cron/manual button after the draft is approved in SAP.
   sap_so_number VARCHAR(50) NULL,
+  -- Sales Order date chosen in the Admin / Sales "create order" dialog → SAP
+  -- DocDate. NULL = the push date (storefront orders, older orders).
+  doc_date DATE NULL,
   language ENUM('vi', 'en') DEFAULT 'vi',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -702,6 +705,14 @@ CREATE TABLE IF NOT EXISTS order_lines (
   promotion_name VARCHAR(255) NULL,
   giveaway_promotion_code VARCHAR(50) NULL,
   giveaway_promotion_name VARCHAR(255) NULL,
+  -- SAP line Reason (RDR1.U_Reason, a code of "@MDM_GE_REASON") — set by
+  -- staff in the Admin / Sales create-order dialog. A FOC reason (302001 FOC,
+  -- 302002 FOC GWP, 302003 FOC PWP) makes the line free: unit price 0, and
+  -- foc_price / foc_line_total (→ U_FOCPrice / U_FOCLineTotal) carry its
+  -- value — the price-list price by default. See src/lib/orderReasons.ts.
+  reason_code VARCHAR(50) NULL,
+  foc_price DECIMAL(18,2) NULL,
+  foc_line_total DECIMAL(18,2) NULL,
   FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
   FOREIGN KEY (source_line_id) REFERENCES order_lines(id) ON DELETE SET NULL,
   INDEX idx_company (company_id),
@@ -725,6 +736,10 @@ CREATE TABLE IF NOT EXISTS order_lines (
 -- ALTER TABLE order_lines ADD COLUMN promotion_name VARCHAR(255) NULL AFTER promotion_code;
 -- ALTER TABLE order_lines ADD COLUMN giveaway_promotion_code VARCHAR(50) NULL AFTER promotion_name;
 -- ALTER TABLE order_lines ADD COLUMN giveaway_promotion_name VARCHAR(255) NULL AFTER giveaway_promotion_code;
+-- (scripts/migrate_order_line_reason.mjs)
+-- ALTER TABLE order_lines ADD COLUMN reason_code VARCHAR(50) NULL AFTER giveaway_promotion_name;
+-- ALTER TABLE order_lines ADD COLUMN foc_price DECIMAL(18,2) NULL AFTER reason_code;
+-- ALTER TABLE order_lines ADD COLUMN foc_line_total DECIMAL(18,2) NULL AFTER foc_price;
 
 -- Order Status History — one row per status an order has entered (including
 -- the initial 'submitted'), so the customer's "Đơn hàng của tôi" status popup
@@ -1092,6 +1107,9 @@ CREATE TABLE IF NOT EXISTS sync_schedule_settings (
   so_approval_required BOOLEAN NOT NULL DEFAULT FALSE,
   -- SO Approval lists only Sales Orders with DocDate on/after this (NULL = all).
   so_approval_from_date DATE NULL,
+  -- Settings → "SO AR RR back date": off = SO / AR Invoice / Return Request dates
+  -- can't be before today (src/lib/backDate.ts, scripts/migrate_back_date.mjs).
+  allow_back_date BOOLEAN NOT NULL DEFAULT FALSE,
   notif_last_wdd_code INT NULL,  -- last SAP approval request (OWDD) the notification poller has seen
   last_run_at TIMESTAMP NULL,
   last_run_status ENUM('success', 'partial', 'failed') NULL,

@@ -1,3 +1,4 @@
+import { backDateError, getAllowBackDate } from "@/lib/backDate";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId, isFillOwnerEnabled } from "@/lib/config";
 import type { AdminSession } from "@/lib/auth/adminSession";
@@ -508,6 +509,11 @@ export async function saveReturnRequest(session: AdminSession, id: number | null
   const customer = input.cardCode?.trim() ? await getCustomerForAdmin(session, input.cardCode.trim()) : null;
   if (!customer) throw new ReturnRequestError("Choose a customer within your data permissions");
   if (!DATE_RE.test(String(input.docDate ?? ""))) throw new ReturnRequestError("Request date is required");
+  // Settings → "SO AR RR back date": off = no request date before today.
+  {
+    const err = backDateError("Request date", input.docDate, await getAllowBackDate(), existing?.doc_date);
+    if (err) throw new ReturnRequestError(err);
+  }
   if (!String(input.reason ?? "").trim()) throw new ReturnRequestError("Reason is required");
   if (!String(input.comments ?? "").trim()) throw new ReturnRequestError("Remarks is required");
   const wh = input.warehouseCode?.trim() || null;

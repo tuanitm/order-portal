@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { styles, btn, BackLink } from "../../adminUi";
 import { useStaffBase } from "../../layout";
 import { ArStatusBadge, AR_STATUS, money, dmy } from "../arUi";
+import { useBackDate } from "../../useBackDate";
 
 /**
  * One AR Invoice: the entry form (new / draft / failed / rejected) and, once
@@ -120,6 +121,7 @@ function Picker<T>({ value, placeholder, disabled, search, render, onPick, width
 
 export default function ArInvoicePage() {
   const { id } = useParams<{ id: string; locale: string }>();
+  const { minDate } = useBackDate(); // Settings → "SO AR RR back date"
   const isNew = id === "new";
   const base = useStaffBase();
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -388,9 +390,9 @@ export default function ArInvoicePage() {
                   onPick={(c) => { loadCustomer(c.sap_card_code).catch((e) => setError(e.message)); }} />
               ) : <div style={{ fontWeight: 700 }}>{d?.sap_card_code} — {d?.card_name}</div>}
             </Field>
-            <Field title="Posting date" width={150}><input type="date" style={input} disabled={!editable} value={h.docDate} onChange={(e) => setH({ ...h, docDate: e.target.value, taxDate: h.taxDate === h.docDate ? e.target.value : h.taxDate, dueDate: h.dueDate < e.target.value ? e.target.value : h.dueDate })} /></Field>
+            <Field title="Posting date" width={150}><input type="date" style={input} disabled={!editable} value={h.docDate} min={minDate} onChange={(e) => setH({ ...h, docDate: e.target.value, taxDate: h.taxDate === h.docDate ? e.target.value : h.taxDate, dueDate: h.dueDate < e.target.value ? e.target.value : h.dueDate })} /></Field>
             <Field title="Due date" width={150}><input type="date" style={input} disabled={!editable} value={h.dueDate} onChange={(e) => setH({ ...h, dueDate: e.target.value })} /></Field>
-            <Field title="Document date" width={150}><input type="date" style={input} disabled={!editable} value={h.taxDate} onChange={(e) => setH({ ...h, taxDate: e.target.value })} /></Field>
+            <Field title="Document date" width={150}><input type="date" style={input} disabled={!editable} value={h.taxDate} min={minDate} onChange={(e) => setH({ ...h, taxDate: e.target.value })} /></Field>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.85rem", marginTop: "0.85rem" }}>
             <Field title="Bill to" width={200}>

@@ -302,6 +302,8 @@ export interface SoDisplayLine {
   unitPrice: number; total: number;
   vat: number; vatPct: number | null;
   gift: boolean; brand: string | null;
+  /** Line Reason (RDR1.U_Reason, "@MDM_GE_REASON") and, for a FOC reason, U_FOCPrice / U_FOCLineTotal. */
+  reasonCode: string | null; reasonName: string | null; focPrice: number | null; focTotal: number | null;
 }
 
 /** The two synthetic discount items the push adds after an item line — shown as CT / PM Disc % on that item, not as lines. */
@@ -319,8 +321,10 @@ export async function getSoLinesForDisplay(docEntry: number): Promise<SoDisplayL
   const s = `"${getHanaSchema()}"`;
   const rows = await queryHana<Record<string, unknown>>(
     `SELECT "ItemCode", "Dscription", "Quantity", "unitMsr", "PriceBefDi", "DiscPrcnt", "LineTotal", "VatSum", "VatPrcnt",
-            "U_PM_Type", "U_PM_BaseItem", "U_PM_BaseLine", "U_PM_DiscPercent", "U_CTKM", "U_CTKM_NAME", "OcrCode"
-       FROM ${s}."RDR1" WHERE "DocEntry" = ${Number(docEntry)} ORDER BY "LineNum"`
+            "U_PM_Type", "U_PM_BaseItem", "U_PM_BaseLine", "U_PM_DiscPercent", "U_CTKM", "U_CTKM_NAME", "OcrCode",
+            "U_Reason", "U_FOCPrice", "U_FOCLineTotal",
+            (SELECT MAX(R."Name") FROM ${s}."@MDM_GE_REASON" R WHERE R."Code" = L."U_Reason") AS "ReasonName"
+       FROM ${s}."RDR1" L WHERE "DocEntry" = ${Number(docEntry)} ORDER BY "LineNum"`
   );
   const line = (l: Record<string, unknown>, gift: boolean): SoDisplayLine => ({
     item: String(l.ItemCode), name: str(l.Dscription), qty: num(l.Quantity), uom: str(l.unitMsr),
@@ -329,6 +333,9 @@ export async function getSoLinesForDisplay(docEntry: number): Promise<SoDisplayL
     unitPrice: 0, total: num(l.LineTotal), vat: num(l.VatSum),
     vatPct: l.VatPrcnt === null || l.VatPrcnt === undefined ? null : num(l.VatPrcnt),
     gift, brand: str(l.OcrCode),
+    reasonCode: str(l.U_Reason) || null, reasonName: str(l.ReasonName),
+    focPrice: l.U_FOCPrice === null || l.U_FOCPrice === undefined ? null : num(l.U_FOCPrice),
+    focTotal: l.U_FOCLineTotal === null || l.U_FOCLineTotal === undefined ? null : num(l.U_FOCLineTotal),
   });
 
   // Bought items first (their key = own U_PM_BaseLine, else "<index among items>-<code>").

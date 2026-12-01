@@ -1,3 +1,4 @@
+import { backDateError, getAllowBackDate } from "@/lib/backDate";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId, isFillOwnerEnabled } from "@/lib/config";
 import type { AdminSession } from "@/lib/auth/adminSession";
@@ -775,6 +776,13 @@ export async function prepareArInvoice(session: AdminSession, id: number | null,
   for (const [k, v] of [["Posting date", input.docDate], ["Due date", input.dueDate]] as const) if (!DATE_RE.test(String(v ?? ""))) throw new ArError(`${k} is required`);
   const taxDate = input.taxDate && DATE_RE.test(input.taxDate) ? input.taxDate : input.docDate;
   if (input.dueDate < input.docDate) throw new ArError("Due date is before the posting date");
+  // Settings → "SO AR RR back date": off = no posting / document date before today.
+  {
+    const allow = await getAllowBackDate();
+    const err = backDateError("Posting date", input.docDate, allow, existing?.doc_date)
+      ?? backDateError("Document date", taxDate, allow, existing?.tax_date);
+    if (err) throw new ArError(err);
+  }
   const wh = input.warehouseCode?.trim() || null;
   if (wh && !(await getAdminWarehouseCodes(session)).includes(wh)) throw new ArError(`Warehouse ${wh} is not one of your warehouses`);
   const headerBrand = input.brandCode?.trim() || null;

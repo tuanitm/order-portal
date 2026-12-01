@@ -29,6 +29,11 @@ export interface OrderLineInput {
   promotionName?: string;
   giveawayCode?: string;
   giveawayName?: string;
+  /** SAP line Reason (U_Reason) — staff only; see src/lib/orderReasons.ts. A FOC reason means unitPrice 0. */
+  reasonCode?: string | null;
+  /** FOC line only: U_FOCPrice / U_FOCLineTotal (whole VND). */
+  focPrice?: number | null;
+  focLineTotal?: number | null;
 }
 
 /** Order header shared by storefront and admin-created ("Self create") orders. */
@@ -97,20 +102,24 @@ type Executor = Pick<import("mysql2/promise").PoolConnection, "execute">;
  */
 export async function insertOrderLines(conn: Executor, companyId: string, orderId: number, lines: RoundedOrderLine[]): Promise<void> {
   const lineIdBySapItemCode = new Map<string, number>();
+  // Reason / FOC columns only when a line uses them (scripts/migrate_order_line_reason.mjs) —
+  // so orders without them still save before that migration has run.
+  const withReason = lines.some((l) => l.reasonCode);
   for (const line of lines) {
     const sourceLineId = line.isGift && line.sourceSapItemCode ? lineIdBySapItemCode.get(line.sourceSapItemCode) ?? null : null;
     const [lineResult] = (await conn.execute(
       `INSERT INTO order_lines (
          company_id, order_id, sap_item_code, item_name, quantity, uom, base_unit_price, unit_price, discount_percent, line_total, confirm_qty,
          is_gift_line, source_line_id, promo_buy_qty, promo_give_qty, remark, period_disc_pct, contract_disc_pct, promo_disc_pct,
-         promotion_code, promotion_name, giveaway_promotion_code, giveaway_promotion_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         promotion_code, promotion_name, giveaway_promotion_code, giveaway_promotion_name${withReason ? ", reason_code, foc_price, foc_line_total" : ""})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withReason ? ", ?, ?, ?" : ""})`,
       [
         companyId, orderId, line.sapItemCode, line.itemName, line.quantity, line.uom,
         line.baseUnitPrice, line.netUnitPrice, line.discountPercent || 0, line.lineTotal, line.quantity,
         !!line.isGift, sourceLineId, line.promoBuyQty ?? null, line.promoGiveQty ?? null,
         line.remark?.trim() || null, line.periodDiscPct ?? null, line.contractDiscPct ?? null, line.promoDiscPct ?? null,
         line.promotionCode ?? null, line.promotionName ?? null, line.giveawayCode ?? null, line.giveawayName ?? null,
+        ...(withReason ? [line.reasonCode || null, line.focPrice ?? null, line.focLineTotal ?? null] : []),
       ]
     )) as unknown as [{ insertId: number }];
     if (!line.isGift) lineIdBySapItemCode.set(line.sapItemCode, lineResult.insertId);

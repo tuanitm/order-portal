@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import * as XLSX from "xlsx";
 import { styles, btn } from "../adminUi";
 import { money } from "./arUi";
+import { useBackDate } from "../useBackDate";
 
 /**
  * AR Invoice (CK) — Import Excel. Download the template, drop the filled file:
@@ -118,6 +119,7 @@ function parseWorkbook(buf: ArrayBuffer): ImportRow[] {
 
 export function ArImportDialog({ base, onClose, onCreated }: { base: string; onClose: () => void; onCreated: () => void }) {
   const [docDate, setDocDate] = useState(today());
+  const { minDate } = useBackDate(); // Settings → "SO AR RR back date"
   const [dueDate, setDueDate] = useState(today());
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<ImportRow[] | null>(null);
@@ -205,7 +207,7 @@ export function ArImportDialog({ base, onClose, onCreated }: { base: string; onC
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "flex-end" }}>
                 <button type="button" style={btn("secondary")} onClick={downloadArImportTemplate}>⬇ Download template</button>
                 <label style={{ fontSize: "0.75rem", fontWeight: 600 }}>Posting date<br />
-                  <input type="date" style={styles.input} value={docDate} onChange={(e) => { setDocDate(e.target.value); if (dueDate < e.target.value) setDueDate(e.target.value); }} />
+                  <input type="date" style={styles.input} value={docDate} min={minDate} onChange={(e) => { setDocDate(e.target.value); if (dueDate < e.target.value) setDueDate(e.target.value); }} />
                 </label>
                 <label style={{ fontSize: "0.75rem", fontWeight: 600 }}>Due date<br />
                   <input type="date" style={styles.input} value={dueDate} min={docDate} onChange={(e) => setDueDate(e.target.value)} />

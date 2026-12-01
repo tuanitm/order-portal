@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { parseFocCustomers } from "@/lib/orderReasons";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { queryOne, query } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
@@ -16,6 +17,10 @@ interface SyncScheduleRow {
   so_approval_required: number;
   /** SO Approval shows only Sales Orders with DocDate on/after this (YYYY-MM-DD); null = all. */
   so_approval_from_date: string | null;
+  /** "SO AR RR back date" — absent until scripts/migrate_back_date.mjs has run. */
+  allow_back_date?: number;
+  /** "FOC customers" — comma-separated SAP customer codes (scripts/migrate_order_line_reason.mjs). */
+  foc_customers?: string | null;
   last_run_at: string | null;
   last_run_status: "success" | "partial" | "failed" | null;
   last_run_summary: string | null;
@@ -40,7 +45,7 @@ async function PATCHHandler(request: NextRequest) {
   if (guard.response) return guard.response;
 
   const body = await request.json();
-  const { isEnabled, intervalHours, postSoMode, soApprovalRequired, soApprovalFromDate, groups } = body;
+  const { isEnabled, intervalHours, postSoMode, soApprovalRequired, soApprovalFromDate, allowBackDate, focCustomers, groups } = body;
 
   // Per-group sync schedule: [{ key, isEnabled, intervalHours }]
   if (groups !== undefined) {
@@ -100,6 +105,33 @@ async function PATCHHandler(request: NextRequest) {
   // SO Approval: only Sales Orders with DocDate on/after this date are listed (empty = all).
   if (soApprovalFromDate !== undefined) {
     await query(`UPDATE sync_schedule_settings SET so_approval_from_date = ? WHERE company_id = ?`, [soApprovalFromDate || null, companyId]);
+  }
+  // "SO AR RR back date": off = SO / AR Invoice / Return Request dates can't be before today.
+  if (typeof allowBackDate === "boolean") {
+    try {
+      await query(`UPDATE sync_schedule_settings SET allow_back_date = ? WHERE company_id = ?`, [allowBackDate, companyId]);
+    } catch {
+      return NextResponse.json({ error: "\"SO AR RR back date\" needs a database update first: node scripts/migrate_back_date.mjs --apply" }, { status: 409 });
+    }
+  }
+  // "FOC customers": SAP customer codes, comma-separated — each must be a synced SAP customer.
+  if (typeof focCustomers === "string") {
+    const codes = parseFocCustomers(focCustomers);
+    const found = codes.length
+      ? await query<{ sap_card_code: string }[]>(
+          `SELECT sap_card_code FROM customers WHERE company_id = ? AND sap_card_code IN (${codes.map(() => "?").join(",")})`, [companyId, ...codes])
+      : [];
+    const known = new Map(found.map((r) => [r.sap_card_code.toUpperCase(), r.sap_card_code]));
+    const unknown = codes.filter((c) => !known.has(c));
+    if (unknown.length) {
+      return NextResponse.json({ error: `FOC customers: not a synced SAP customer — ${unknown.join(", ")}` }, { status: 400 });
+    }
+    try {
+      await query(`UPDATE sync_schedule_settings SET foc_customers = ? WHERE company_id = ?`,
+        [codes.map((c) => known.get(c)!).join(", ") || null, companyId]);
+    } catch {
+      return NextResponse.json({ error: "\"FOC customers\" needs a database update first: node scripts/migrate_order_line_reason.mjs --apply" }, { status: 409 });
+    }
   }
   // Legacy flag — no longer changes the push (SAP's approval procedure decides).
   if (typeof soApprovalRequired === "boolean") {

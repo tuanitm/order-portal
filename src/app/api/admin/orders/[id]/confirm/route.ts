@@ -1,6 +1,6 @@
 import { sortOrderLines } from "@/lib/orderLineSort";
 import { byPriority } from "@/lib/pricing/productPricing";
-import { queryHana } from "@/lib/hana/client";
+import { queryHana, getHanaSchema } from "@/lib/hana/client";
 import { getSapCredentialStatus, ensureUserSapSession, sapRequestAsUser, SapPasswordInvalidError } from "@/lib/sap-b1/userCredentials";
 import { getSoApprovalRequests, progressFromRequest } from "@/lib/soApproval/sapApprovalRequests";
 import { templatesForPush } from "@/lib/soApproval/sapProcedure";
@@ -20,6 +20,10 @@ import { recalculateOrderTotals } from "@/lib/orderTotals";
 import { notifyApprovalNeeded, notifySafely } from "@/lib/staffNotifications";
 import { canEditOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, committedBySalesOrder, type SapOrderTarget } from "@/lib/orderSapUpdate";
 import { forgetApprovalChecks } from "@/lib/soApproval/service";
+import { getAllowBackDate, getOrderDocDate } from "@/lib/backDate";
+import { isFocReason, orderLineReasonReady, focLineTotalFor } from "@/lib/orderReasons";
+import { getVatRates } from "@/lib/vatRates";
+import { getSoCustomerFields } from "@/lib/sap-b1/soCustomerFields";
 
 interface OrderRow {
   id: number;
@@ -45,6 +49,29 @@ interface OrderRow {
   billing_address: string | null;
   bill_to_full_address: string | null;
   customer_mst_code: string | null;
+}
+
+/**
+ * Live SAP documents of a portal order, found by U_RelDocs (= order number)
+ * via HANA — read as the report user, so SAP Data Ownership of the pushing
+ * user doesn't hide them: Sales Orders not cancelled, and open SO drafts.
+ * Null when HANA can't be reached (the push then goes ahead unchecked).
+ */
+async function findSapDocsForOrder(orderNumber: string): Promise<{ kind: "order" | "draft"; DocEntry: number; DocNum: number }[] | null> {
+  const s = `"${getHanaSchema()}"`;
+  const no = `'${orderNumber.replace(/'/g, "''")}'`;
+  try {
+    const rows = await queryHana<{ kind: "order" | "draft"; DocEntry: number; DocNum: number }>(
+      `SELECT 'order' AS "kind", "DocEntry", "DocNum" FROM ${s}."ORDR" WHERE "U_RelDocs" = ${no} AND "CANCELED" = 'N'
+       UNION ALL
+       SELECT 'draft' AS "kind", "DocEntry", "DocNum" FROM ${s}."ODRF" WHERE "U_RelDocs" = ${no} AND "ObjType" = '17' AND "DocStatus" = 'O'
+       ORDER BY 2`
+    );
+    return rows.map((r) => ({ kind: r.kind, DocEntry: Number(r.DocEntry), DocNum: Number(r.DocNum) }));
+  } catch (err) {
+    console.warn(`[Admin] Could not check SAP for existing documents of ${orderNumber}:`, err);
+    return null;
+  }
 }
 
 /** Appended to a free (gift) item's U_INVDesc on the SAP line. */
@@ -76,6 +103,10 @@ interface OrderLineRow {
   item_cat04: string | null;
   item_cat05: string | null;
   item_cat06: string | null;
+  /** SAP line Reason (U_Reason) and FOC value (U_FOCPrice / U_FOCLineTotal) — null before scripts/migrate_order_line_reason.mjs. */
+  reason_code?: string | null;
+  foc_price?: string | null;
+  foc_line_total?: string | null;
 }
 
 interface ContractDiscountRow {
@@ -298,6 +329,7 @@ async function POSTHandler(
             ol.giveaway_promotion_code, ol.giveaway_promotion_name, ol.quantity, ol.confirm_qty, ol.customer_confirm_status, ol.base_unit_price,
             ol.is_gift_line, ol.source_line_id, ol.promo_buy_qty, ol.promo_give_qty, i.brand_code, i.vat_group, i.item_tax_class,
             i.item_cat01, i.item_cat02, i.item_cat03, i.item_cat04, i.item_cat05, i.item_cat06
+            ${(await orderLineReasonReady()) ? ", ol.reason_code, ol.foc_price, ol.foc_line_total" : ""}
      FROM order_lines ol
      LEFT JOIN items i ON i.company_id = ol.company_id AND i.sap_item_code = ol.sap_item_code
      WHERE ol.company_id = ? AND ol.order_id = ?`,
@@ -689,8 +721,13 @@ async function POSTHandler(
   const sapToday = await queryHana<{ d: string }>(`SELECT TO_VARCHAR(CURRENT_DATE, 'YYYY-MM-DD') AS "d" FROM DUMMY`)
     .then((r) => (/^\d{4}-\d{2}-\d{2}$/.test(String(r[0]?.d)) ? String(r[0].d) : null))
     .catch(() => null);
-  const vnToday = sapToday && sapToday < portalToday ? sapToday : portalToday;
-  // Lines' U_SODate: the Sales Order's own date — today on a push, the SO's DocDate on an update.
+  const today = sapToday && sapToday < portalToday ? sapToday : portalToday;
+  // SO date (SAP DocDate): the date chosen when the order was created (Admin / Sales "create order"),
+  // else today. With Settings → "SO AR RR back date" off, a chosen date that has passed by the time
+  // the order is pushed becomes today — no back-dated Sales Order.
+  const chosenDate = await getOrderDocDate(orderId);
+  const vnToday = chosenDate && (chosenDate >= today || (await getAllowBackDate())) ? chosenDate : today;
+  // Lines' U_SODate: the Sales Order's own date — the SO date on a push, the SO's DocDate on an update.
   const soDate = target?.kind === "order" && target.docDate ? target.docDate : vnToday;
 
   // Header U_ProdBrand: the one brand every pushed line shares, or the
@@ -744,6 +781,8 @@ async function POSTHandler(
    */
   const MAX_LINE_TOTAL_GAP = 2;
   function inventoryLinePrice(l: typeof lines[number]): { unitPrice: number; discountPercent: number | undefined } {
+    // FOC line (Reason 302001/302002/302003): free of charge — its value is in U_FOCPrice / U_FOCLineTotal.
+    if (isFocReason(l.reason_code)) return { unitPrice: 0, discountPercent: undefined };
     const pd = periodDiscountByItem.get(l.sap_item_code);
     const base = pd?.basePrice ?? Number(l.base_unit_price);
     const pct = pd?.discountPercent;
@@ -807,12 +846,17 @@ async function POSTHandler(
       // server-side via SBO_SP_TransactionNotification AFTER this Sales
       // Order is added, so there's nothing for this client to set here.
       U_SODate: soDate,
-      U_PM_BaseLine: `${meta.index}-${l.sap_item_code}`,
+      // Not on a FOC line — SAP's FOC lines never carry it (no program applies).
+      U_PM_BaseLine: isFocReason(l.reason_code) ? undefined : `${meta.index}-${l.sap_item_code}`,
       // Same as the line's Dscription (the SAP item name).
       ItemDescription: l.sap_item_name,
       U_INVDesc: l.sap_item_name,
       U_SortField: `${sortFieldPrefix(meta.index, l.sap_item_code)}_00`,
       U_ItemTaxClass: l.item_tax_class || undefined,
+      // Line Reason ("@MDM_GE_REASON"); a FOC reason also carries the line's value (as SO SOO261130038).
+      U_Reason: l.reason_code || undefined,
+      U_FOCPrice: isFocReason(l.reason_code) ? Math.round(Number(l.foc_price ?? 0)) : undefined,
+      U_FOCLineTotal: isFocReason(l.reason_code) ? focLineTotalOf(l) : undefined,
     };
   }
 
@@ -949,7 +993,22 @@ async function POSTHandler(
     };
   }
 
+  // ── FOC totals ── U_FOCLineTotal per FOC line for the quantity pushed; the header's
+  // U_FOCbefTax / U_FOCTax / U_FOCTotal sum them, the tax rounded per line by the
+  // item's VAT group (SOO261130038: 17,176,666 + 1,374,134 = 18,550,800).
+  function focLineTotalOf(l: typeof lines[number]): number {
+    return focLineTotalFor({ foc_price: l.foc_price ?? null, foc_line_total: l.foc_line_total ?? null, quantity: l.quantity }, l.confirm_qty);
+  }
+  const focLines = inventoryLines.filter((l) => isFocReason(l.reason_code));
+  const focHeader = focLines.length > 0 ? await (async () => {
+    const rates = await getVatRates();
+    const befTax = focLines.reduce((t, l) => t + focLineTotalOf(l), 0);
+    const tax = focLines.reduce((t, l) => t + Math.round((focLineTotalOf(l) * (l.vat_group ? rates.get(l.vat_group) ?? 0 : 0)) / 100), 0);
+    return { U_FOCbefTax: befTax, U_FOCTax: tax, U_FOCTotal: befTax + tax };
+  })() : null;
+
   const contractLines = inventoryLines
+    .filter((l) => !isFocReason(l.reason_code)) // a FOC line has nothing to discount
     .map((l) => {
       const pct = bestContractDiscountPct(l);
       if (pct === null) return null;
@@ -961,6 +1020,7 @@ async function POSTHandler(
     .filter((l): l is NonNullable<typeof l> => l !== null);
 
   const promotionLines = inventoryLines
+    .filter((l) => !isFocReason(l.reason_code))
     .map((l) => {
       const match = bestPromotionDiscount(l, l.confirm_qty);
       if (!match) return null;
@@ -1014,6 +1074,19 @@ async function POSTHandler(
   const postSoMode: "draft" | "sales_order" =
     settingsRow?.post_so_mode === "sales_order" ? "sales_order" : "draft";
 
+  // Header fields the SAP client fills by Formatted Search (F17.*): Father Card, credit-limit
+  // deviation, overdue debt / days, Sales Employee + its SEL01..04. DocTotal estimated from the
+  // lines being pushed (Quantity x UnitPrice less DiscountPercent, plus the VAT group's rate).
+  const soCustomerFields = await (async () => {
+    const rates = await getVatRates().catch(() => new Map<string, number>());
+    const docTotal = documentLines.reduce((t, dl) => {
+      const d = dl as { Quantity?: number; UnitPrice?: number; DiscountPercent?: number; VatGroup?: string };
+      const net = Number(d.Quantity ?? 0) * Number(d.UnitPrice ?? 0) * (1 - Number(d.DiscountPercent ?? 0) / 100);
+      return t + net * (1 + (d.VatGroup ? rates.get(d.VatGroup) ?? 0 : 0) / 100);
+    }, 0);
+    return getSoCustomerFields({ cardCode: order.sap_card_code ?? "", docDate: soDate, docTotal, supervisorCode: order.supervisor_code || null });
+  })();
+
   const sapPayload = {
     CardCode: order.sap_card_code,
     Comments: order.remark || undefined,
@@ -1025,6 +1098,8 @@ async function POSTHandler(
     // "Y" only if at least one Promotion Discount line is actually
     // being pushed — left unset otherwise, not forced to "N".
     U_GetPMStatus: promotionLines.length > 0 ? "Y" : undefined,
+    // FOC lines' value (U_FOCbefTax / U_FOCTax / U_FOCTotal) — only when the order has FOC lines.
+    ...(focHeader ?? {}),
     // Electronic Invoice email(s): the order's own email — one or more
     // addresses separated by ";" (SAP field size 100) — else the BP's.
     U_InvEmail: (order.contact_email?.trim() || businessPartner?.EmailAddress?.trim() || "").slice(0, 100) || undefined,
@@ -1046,6 +1121,8 @@ async function POSTHandler(
     PayToCode: order.bill_to_code || undefined,
     ShipToCode: order.ship_to_code || undefined,
     U_CusSEL04: order.supervisor_code || undefined,
+    // SlpCode, U_CusSEL01..04, U_FatherCard, U_CusCLDev, U_CusOverDueDebt, U_CusOverDueDays (see above).
+    ...soCustomerFields,
     // Real Sales Orders only, never a Draft: created as I (In-Progress), then
     // set to C (Completed) by a separate update once the order exists — see below.
     // An update of a Sales Order starts a new approval round the same way (back to I).
@@ -1065,6 +1142,8 @@ async function POSTHandler(
 
   let sapResult: { DocEntry: number; DocNum: number };
   let pushedAs: string = loadConfig().sapb1.userId;
+  /** Set when the POST errored but SAP had created the document anyway (see the duplicate guard). */
+  let createdDespiteError: string | null = null;
 
   if (isUpdate && target) {
     return finishUpdate(target);
@@ -1178,6 +1257,20 @@ async function POSTHandler(
     });
   }
 
+  // Duplicate guard: an earlier push may have created the SAP document even
+  // though the portal got an error back (e.g. SAP Data Ownership — the
+  // pushing SAP user may ADD the SO but not READ it, so the Service Layer
+  // fails its read-back with 404 "No matching records found (ODBC -2028)").
+  // Every retry then created another SO. Refuse while one exists.
+  const existingDocs = await findSapDocsForOrder(orderNumber);
+  if (existingDocs && existingDocs.length > 0) {
+    const list = existingDocs.map((d) => `${d.kind === "draft" ? "Draft" : "SO"} ${d.DocNum}`).join(", ");
+    return NextResponse.json({
+      error: `This order is already in SAP: ${list} (U_RelDocs = ${orderNumber}). It was not pushed again, to avoid a duplicate. Keep one document in SAP, cancel the others, then link the portal order to it.`,
+      code: "already_in_sap", existing: existingDocs,
+    }, { status: 409 });
+  }
+
   try {
     if (pushAsUser) {
       // As the admin's own SAP user (same payloads as SapB1Client.createSalesOrder / createDraftSalesOrder).
@@ -1197,11 +1290,19 @@ async function POSTHandler(
       return NextResponse.json({ error: error.message, code: "sap_password_invalid" }, { status: 428 });
     }
     console.error("[Admin] Failed to push order to SAP B1:", error);
-    const label = postSoMode === "sales_order" ? "SAP B1 sales order" : "SAP B1 draft order";
-    return NextResponse.json(
-      { error: `Failed to create ${label}`, message: error instanceof Error ? error.message : String(error) },
-      { status: 502 }
-    );
+    // Did SAP save it anyway (error came from the read-back, not the insert)?
+    const created = existingDocs ? (await findSapDocsForOrder(orderNumber))?.filter((d) => d.kind === (postSoMode === "sales_order" ? "order" : "draft")) ?? [] : [];
+    if (created.length === 1) {
+      sapResult = { DocEntry: created[0].DocEntry, DocNum: created[0].DocNum };
+      createdDespiteError = `SAP returned an error (${error instanceof Error ? error.message : String(error)}), but the document WAS created (${created[0].kind === "draft" ? "Draft" : "SO"} ${created[0].DocNum}) and is now linked to this order. SAP user ${pushedAs} probably can't read documents owned by this SO's Owner (SAP Data Ownership) — check its U_DataStatus in SAP.`;
+      console.warn(`[Admin] Order ${orderNumber}: ${createdDespiteError}`);
+    } else {
+      const label = postSoMode === "sales_order" ? "SAP B1 sales order" : "SAP B1 draft order";
+      return NextResponse.json(
+        { error: `Failed to create ${label}`, message: error instanceof Error ? error.message : String(error) },
+        { status: 502 }
+      );
+    }
   }
 
   // Portal status: draft mode → 'sap_draft_created'; direct SO mode → 'approved'
@@ -1232,7 +1333,7 @@ async function POSTHandler(
   // Set when the follow-up U_DataStatus update fails. The Sales Order already
   // exists by then, so this is reported, never treated as a failed push
   // (a retry of the push would create a duplicate order).
-  let dataStatusWarning: string | null = null;
+  let dataStatusWarning: string | null = createdDespiteError;
   // SAP approval, run by the portal (SAP doesn't raise approval requests for
   // Service Layer updates with query-based templates): the SO is created with
   // U_DataStatus = I; when an SAP Approval Template applies — its condition is

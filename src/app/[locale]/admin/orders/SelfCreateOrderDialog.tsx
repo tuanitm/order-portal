@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, type CSSProperties, type KeyboardEvent } from "react";
+import { useBackDate } from "../useBackDate";
 import { styles, btn, Badge } from "../adminUi";
 import { useStaffBase } from "../layout";
 import type { ProductWithPricing } from "@/types/product";
@@ -56,9 +57,22 @@ interface Line {
   qty: number;
   promotionCode: string | null;
   giveawayKey: string | null;
+  /** SAP line Reason (U_Reason, "@MDM_GE_REASON"); a FOC reason makes the line free (Unit Price 0). */
+  reasonCode?: string | null;
+  /** FOC line: U_FOCPrice (null = the price-list price) and U_FOCLineTotal (null = FOC Price x qty). */
+  focPrice?: number | null;
+  focTotal?: number | null;
   /** Set when re-pricing (customer/warehouse change) no longer finds the item. */
   unavailable?: boolean;
 }
+
+interface Reason { code: string; name: string; docType: string | null }
+/** "@MDM_GE_REASON".U_DocType → group label in the Reason list. */
+const REASON_GROUPS: Record<string, string> = {
+  "30": "Sales", "40": "Sales return / allowance", "10": "Goods receipt", "20": "Goods issue", "50": "Purchase return / allowance", "60": "Transfer",
+};
+const FOC_CODES = new Set(["302001", "302002", "302003"]);
+const isFoc = (code: string | null | undefined) => !!code && FOC_CODES.has(code);
 
 interface CreatedOrder { orderId: number; orderNumber: string; grandTotal: number; brandCode: string | null }
 
@@ -75,13 +89,14 @@ export interface DuplicateSource {
   contactPhone?: string | null;
   contactEmail?: string | null;
   /** Buy lines only — gift lines are rebuilt from giveawayKey. */
-  lines: { sapItemCode: string; quantity: number; promotionCode: string | null; giveawayKey: string | null }[];
+  lines: { sapItemCode: string; quantity: number; promotionCode: string | null; giveawayKey: string | null; reasonCode?: string | null; focPrice?: number | null; focLineTotal?: number | null }[];
 }
 
 const giveawayKeyOf = (o: { code: string | null; giveItemCode: string }) => `${o.code ?? ""}::${o.giveItemCode}`;
 let uidSeq = 0;
 const newUid = () => `l${++uidSeq}`;
-const programKey = (code: string, promotionCode: string | null, giveawayKey: string | null) => `${code.toUpperCase()}|${promotionCode ?? ""}|${giveawayKey ?? ""}`;
+const programKey = (code: string, promotionCode: string | null, giveawayKey: string | null, reasonCode?: string | null) =>
+  isFoc(reasonCode) ? `${code.toUpperCase()}|FOC:${reasonCode}` : `${code.toUpperCase()}|${promotionCode ?? ""}|${giveawayKey ?? ""}|${reasonCode ?? ""}`;
 const money = (v: number) => new Intl.NumberFormat("vi-VN").format(Math.round(v)) + "₫";
 const num = (v: number | null | undefined) => (v == null ? "—" : new Intl.NumberFormat("vi-VN").format(v));
 const pct = (v: number) => (v ? `${Number(v.toFixed(2))}%` : "—");
@@ -163,6 +178,12 @@ async function readImportFile(file: File): Promise<{ qty: Map<string, { code: st
 /** Same formula as the server (buildOrderLines) and the storefront — preview only. */
 function priceLine(line: Line) {
   const p = line.product;
+  // FOC: free of charge — no discount, no program; its value is FOC Price / FOC Total.
+  if (isFoc(line.reasonCode)) {
+    const focPrice = Math.round(line.focPrice ?? p.listPrice ?? p.basePrice);
+    const focTotal = Math.round(line.focTotal ?? focPrice * line.qty);
+    return { promoPct: 0, unit: 0, total: 0, base: 0, giveaway: undefined, freeQty: 0, extraQty: 0, foc: true, focPrice, focTotal };
+  }
   const promo = p.promotionOptions.find((o) => o.code === line.promotionCode) ?? p.promotionOptions[0];
   const promoPct = promo ? Number(promo.pct) : 0;
   const unit = Math.max(0, p.basePrice * (1 - (p.contractDiscPct + promoPct) / 100));
@@ -171,11 +192,16 @@ function priceLine(line: Line) {
   // Promotion "case c": the same program also gives the bought item itself.
   const extra = giveaway?.extra;
   const extraQty = extra && extra.buyQty && extra.giveQty ? Math.floor(line.qty / extra.buyQty) * extra.giveQty : 0;
-  return { promoPct, unit, total: unit * line.qty, base: p.basePrice * line.qty, giveaway, freeQty, extraQty };
+  return { promoPct, unit, total: unit * line.qty, base: p.basePrice * line.qty, giveaway, freeQty, extraQty, foc: false, focPrice: 0, focTotal: 0 };
 }
 
 const label: CSSProperties = { fontSize: "0.6875rem", fontWeight: 700, color: "var(--text-secondary, #64748B)", textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: "0.25rem", display: "block" };
 const field: CSSProperties = { ...styles.input, width: "100%", boxSizing: "border-box" };
+/** Order header widths: Warehouse / SO date / Sales supervisor and Bill to / Ship to at ~70% of the old grid cells (≈290 px / ≈590 px). */
+const HEADER_SMALL_W = 205;
+/** Phone / Email: taken from the customer master (customers.phone / customers.email), not editable by staff. */
+const readOnlyField: CSSProperties = { ...field, background: "var(--color-gray-100, #F1F5F9)", color: "var(--text-secondary, #475569)", cursor: "default", textOverflow: "ellipsis" };
+const HEADER_ADDRESS_W = 410;
 const hint: CSSProperties = { fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)", marginTop: "0.25rem", lineHeight: 1.35 };
 // Headers may wrap ("STD / DISC %") so they stay inside the fixed column widths.
 const th: CSSProperties = { ...styles.th, padding: "0.5rem 0.625rem", position: "sticky", top: 0, background: "var(--bg-primary, #fff)", zIndex: 1, whiteSpace: "normal", lineHeight: 1.25, verticalAlign: "bottom" };
@@ -192,6 +218,35 @@ const dropdown: CSSProperties = {
  * The full name shows on hover (title) and a click expands it in place —
  * only offered when the name really is cut off.
  */
+/**
+ * Whole-number amount box shown with thousand separators (vi-VN: 1.234.567) while typing —
+ * FOC Price / FOC Total. The caret keeps its place counted from the right end.
+ */
+function AmountInput({ value, onChange, disabled, title, style }: {
+  value: number; onChange: (v: number) => void; disabled?: boolean; title?: string; style?: CSSProperties;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const fromEnd = useRef<number | null>(null);
+  const shown = new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.round(value || 0)));
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && fromEnd.current != null && document.activeElement === el) {
+      const pos = Math.max(0, el.value.length - fromEnd.current);
+      el.setSelectionRange(pos, pos);
+    }
+    fromEnd.current = null;
+  }, [shown]);
+  return (
+    <input ref={ref} type="text" inputMode="numeric" value={shown} disabled={disabled} title={title} style={style}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        fromEnd.current = e.target.value.length - (e.target.selectionStart ?? e.target.value.length);
+        const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
+        onChange(digits ? Number(digits) : 0);
+      }} />
+  );
+}
+
 function ClampedName({ text, expanded, onToggle, style }: { text: string; expanded: boolean; onToggle: () => void; style?: CSSProperties }) {
   const ref = useRef<HTMLDivElement>(null);
   const [clipped, setClipped] = useState(false);
@@ -342,11 +397,37 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   const [importChoice, setImportChoice] = useState<ImportChoice | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Line Reason list (SAP "@MDM_GE_REASON") — loaded once; `ready` = the DB columns exist.
+  // canEdit: only Sales and Admin users set Reason / FOC; others see them read-only.
+  const [reasons, setReasons] = useState<{ list: Reason[]; ready: boolean; canEdit: boolean; focCustomers: string[]; error?: string }>({ list: [], ready: false, canEdit: false, focCustomers: [] });
+  useEffect(() => {
+    fetch("/api/admin/orders/create/reasons").then((r) => r.json())
+      .then((d) => setReasons({ list: d.reasons || [], ready: !!d.ready, canEdit: !!d.canEdit, focCustomers: d.focCustomers || [], error: d.error }))
+      .catch(() => setReasons({ list: [], ready: false, canEdit: false, focCustomers: [], error: "Could not load the Reason list" }));
+  }, []);
+  const reasonLocked = !reasons.canEdit ? "Only Sales and Admin users can set the Reason / FOC" : null;
+  /** "FOC" checkbox (off by default): shows Reason / FOC Price / FOC Total instead of the STD / CT / PM Disc % columns. */
+  const [focMode, setFocMode] = useState(false);
+  const reasonGroups = useMemo(() => {
+    const order = ["30", "40", "10", "20", "50", "60"];
+    const groups = new Map<string, Reason[]>();
+    for (const r of reasons.list) {
+      const g = r.docType ?? "";
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g)!.push(r);
+    }
+    return [...groups.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99));
+  }, [reasons.list]);
+
   // ── Footer ──
   const [remark, setRemark] = useState("");
   // Edit mode: the order's contact phone, and the header section (collapsed by default so the lines get the room).
   const [contactPhone, setContactPhone] = useState(initial?.contactPhone ?? "");
   const [contactEmail, setContactEmail] = useState(initial?.contactEmail ?? "");
+  // SO date → SAP DocDate. Settings → "SO AR RR back date" off = today or later only.
+  const { today, minDate } = useBackDate();
+  const [docDate, setDocDate] = useState("");
+  const soDate = docDate || today;
   const [headerOpen, setHeaderOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ text: string; problems?: string[] } | null>(null);
@@ -447,8 +528,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
     setWarehouse(wh);
     const sup = [prefer?.supervisor, c.supervisor_code].find((code) => code && d.supervisors.some((x) => x.code === code));
     setSupervisor(sup ?? "");
-    // Order (e-invoice) email: a duplicated order's own, else the customer's SAP email(s), all of them, "a;b".
-    if (!editOrder) setContactEmail(prefer?.contactEmail?.trim() || emailsForField(c.email) || emailsForField(d.login?.email) || "");
+    // Phone / Order (e-invoice) email: always the customer's own (customers.phone / customers.email) — not editable here.
+    if (!editOrder) { setContactPhone(c.phone?.trim() || ""); setContactEmail(emailsForField(c.email)); }
     return wh;
   };
 
@@ -457,7 +538,12 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
     setCustomerOpen(false);
     setCustomerQuery(`${c.sap_card_code} · ${c.card_name ?? ""}`);
     const wh = await loadCustomer(c.sap_card_code);
-    if (wh) setLines(await reprice(c.sap_card_code, wh, lines));
+    const keepFoc = reasons.focCustomers.includes(c.sap_card_code.toUpperCase());
+    const base = keepFoc ? lines : lines.map((l) => (l.reasonCode ? { ...l, reasonCode: null, focPrice: null, focTotal: null } : l));
+    if (!keepFoc) setFocMode(false);
+    if (!keepFoc && lines.some((l) => l.reasonCode)) setNotice((n) => [...n, `${c.sap_card_code} is not a FOC customer — line reasons / FOC were removed.`]);
+    if (wh) setLines(await reprice(c.sap_card_code, wh, base));
+    else if (base !== lines) setLines(base);
     setTimeout(() => itemInputRef.current?.focus(), 0);
   };
 
@@ -479,7 +565,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
       // One row per item + program (the same item twice with different programs stays two rows).
       const merged = new Map<string, DuplicateSource["lines"][number]>();
       for (const l of initial.lines) {
-        const k = programKey(l.sapItemCode, l.promotionCode, l.giveawayKey);
+        const k = programKey(l.sapItemCode, l.promotionCode, l.giveawayKey, l.reasonCode);
         const prev = merged.get(k);
         if (prev) {
           prev.quantity += l.quantity;
@@ -503,16 +589,19 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
           if (!p) { missing.push(l.sapItemCode); continue; }
           const promoKept = p.promotionOptions.some((o) => o.code === l.promotionCode);
           const giftKept = p.giveawayOptions.some((o) => giveawayKeyOf(o) === l.giveawayKey);
-          if (l.promotionCode && !promoKept) {
+          if (l.promotionCode && !promoKept && !isFoc(l.reasonCode)) {
             notes.push(`${p.sapItemCode}: promotion ${l.promotionCode} has ended — using ${p.promotionOptions[0]?.code ?? "no promotion"}.`);
           }
-          if (l.giveawayKey && !giftKept) {
+          if (l.giveawayKey && !giftKept && !isFoc(l.reasonCode)) {
             notes.push(`${p.sapItemCode}: the gift program has ended — ${p.giveawayOptions.length ? "using the current one" : "no gift now"}.`);
           }
           copied.push({
             uid: newUid(), product: p, qty: l.quantity,
             promotionCode: promoKept ? l.promotionCode : p.promotionOptions[0]?.code ?? null,
             giveawayKey: giftKept ? l.giveawayKey : (p.giveawayOptions[0] ? giveawayKeyOf(p.giveawayOptions[0]) : null),
+            reasonCode: l.reasonCode ?? null,
+            focPrice: isFoc(l.reasonCode) && l.focPrice != null ? Number(l.focPrice) : null,
+            focTotal: isFoc(l.reasonCode) && l.focLineTotal != null ? Number(l.focLineTotal) : null,
           });
         }
         if (missing.length) notes.push(`Not copied — not available for this customer in ${wh} now: ${missing.join(", ")}.`);
@@ -573,7 +662,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   const addItem = (p: ProductWithPricing) => {
     setItemOpen(false);
     setItemQuery("");
-    const existing = lines.find((l) => l.product.sapItemCode === p.sapItemCode);
+    const existing = lines.find((l) => l.product.sapItemCode === p.sapItemCode && !isFoc(l.reasonCode));
     if (existing) {
       setLines(lines.map((l) => (l === existing ? { ...l, qty: l.qty + 1 } : l)));
       focusQtyOf.current = existing.uid;
@@ -597,6 +686,17 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   const updateLine = (uid: string, patch: Partial<Line>) =>
     setLines((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...patch } : l)));
   const removeLine = (uid: string) => setLines((prev) => prev.filter((l) => l.uid !== uid));
+  /** Reason picked: a FOC reason starts FOC Price / FOC Total from the price-list price. */
+  const setReason = (uid: string, code: string) => updateLine(uid, { reasonCode: code || null, focPrice: null, focTotal: null });
+  /** Another line for the same item (e.g. part of the quantity as FOC), right below it. */
+  const copyLine = (uid: string) => setLines((prev) => {
+    const i = prev.findIndex((l) => l.uid === uid);
+    if (i < 0) return prev;
+    const src = prev[i];
+    const copy: Line = { ...src, uid: newUid(), qty: 1, reasonCode: null, focPrice: null, focTotal: null };
+    focusQtyOf.current = copy.uid;
+    return [...prev.slice(0, i + 1), copy, ...prev.slice(i + 1)];
+  });
 
   /**
    * Put the imported items on the order. Each (item, programs) pair is one
@@ -680,13 +780,20 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   const priced = useMemo(() => lines.map((l) => ({ line: l, ...priceLine(l) })), [lines]);
   const subtotal = priced.reduce((s, x) => s + x.base, 0);
   const total = priced.reduce((s, x) => s + x.total, 0);
+  const focTotal = priced.reduce((s, x) => s + (x.foc ? x.focTotal : 0), 0);
+  const lineKeys = lines.map((l) => programKey(l.product.sapItemCode, l.promotionCode, l.giveawayKey, l.reasonCode));
+  const dupLines = lines.filter((_, i) => lineKeys.indexOf(lineKeys[i]) !== i);
   const brands = [...new Set(lines.map((l) => l.product.brandName || l.product.brandCode || "No brand"))];
   const overStock = priced.filter((x) => x.line.product.availableQty != null && x.line.qty > (x.line.product.availableQty ?? 0));
   const unavailable = lines.filter((l) => l.unavailable);
-  const canCreate = !!detail && !!warehouse && lines.length > 0 && unavailable.length === 0 && lines.every((l) => l.qty > 0) && !saving && !repricing;
+  const canCreate = !!detail && !!warehouse && lines.length > 0 && unavailable.length === 0 && lines.every((l) => l.qty > 0) && dupLines.length === 0 && !saving && !repricing;
 
   const create = async () => {
     if (!detail || !canCreate) return;
+    if (!editOrder && minDate && soDate < minDate) {
+      setError({ text: `SO date can't be before today (${minDate.split("-").reverse().join("/")}) — back dates are off in Settings` });
+      return;
+    }
     if (overStock.length > 0 && !confirm(
       `${overStock.length} line(s) order more than the available quantity in ${warehouse}:\n` +
       overStock.map((x) => `• ${x.line.product.sapItemCode}: ${x.line.qty} > ${x.line.product.availableQty}`).join("\n") +
@@ -698,12 +805,17 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
       const payload = {
         customer: detail.customer.sap_card_code, warehouse, billTo: billTo || null, shipTo: shipTo || null,
         supervisor: supervisor || null, remark,
-        contactEmail: contactEmail.trim() || null,
-        ...(editOrder ? { contactPhone } : {}),
-        lines: lines.map((l) => ({ sapItemCode: l.product.sapItemCode, quantity: l.qty, promotionCode: l.promotionCode, giveawayKey: l.giveawayKey })),
+        ...(editOrder ? {} : { docDate: soDate }),
+        lines: lines.map((l) => {
+          const x = priceLine(l);
+          return {
+            sapItemCode: l.product.sapItemCode, quantity: l.qty, promotionCode: l.promotionCode, giveawayKey: l.giveawayKey,
+            ...(l.reasonCode ? { reasonCode: l.reasonCode } : {}),
+            ...(x.foc ? { focPrice: x.focPrice, focLineTotal: x.focTotal } : {}),
+          };
+        }),
       };
       if (editOrder) {
-        if (!contactPhone.trim()) { setHeaderOpen(true); setError({ text: "Enter a contact phone (Order header)" }); return; }
         const res = await fetch(`/api/admin/orders/${editOrder.orderId}/edit`, {
           method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
         });
@@ -728,6 +840,20 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   };
 
   const c = detail?.customer;
+  // Reason / FOC columns: only for Settings → FOC customers (or an order that already has reason lines).
+  // FOC mode: the "FOC" checkbox — only for Settings → FOC customers; always on while a line has a reason (edit / copy of a FOC order).
+  const isFocCust = !!c && reasons.focCustomers.includes(c.sap_card_code.toUpperCase());
+  const hasReasonLines = lines.some((l) => l.reasonCode);
+  const showFoc = (focMode && isFocCust) || hasReasonLines;
+  const toggleFoc = (on: boolean) => {
+    if (on) { setFocMode(true); return; }
+    if (hasReasonLines) {
+      const n = lines.filter((l) => l.reasonCode).length;
+      if (!window.confirm(`Turn FOC off? The Reason / FOC Price of ${n} line${n > 1 ? "s" : ""} will be removed (FOC lines go back to normal prices).`)) return;
+      setLines((prev) => prev.map((l) => (l.reasonCode ? { ...l, reasonCode: null, focPrice: null, focTotal: null } : l)));
+    }
+    setFocMode(false);
+  };
   const addressOf = (list: { name: string; address: string | null }[], name: string) => list.find((a) => a.name === name)?.address;
   /** customer_addresses.full_address on one line (SAP stores it with line breaks); the address name when there's none. */
   const flatAddress = (list: { name: string; address: string | null }[], name: string) => (addressOf(list, name) ?? "").replace(/\s+/g, " ").trim() || name;
@@ -799,9 +925,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                 </button>
               )}
               <div style={{ padding: editOrder ? "0 1.25rem 1rem" : "1rem 1.25rem", display: !editOrder || headerOpen ? "block" : "none" }}>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "0.875rem 1rem" }}>
+              {/* Row 1: Customer · Warehouse · SO date · Sales supervisor — Row 2: Bill to · Ship to · Email */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.875rem 1rem", alignItems: "flex-start" }}>
                 {/* Customer */}
-                <div style={{ position: "relative", gridColumn: "span 2", minWidth: 0 }}>
+                <div style={{ position: "relative", flex: "1 1 360px", minWidth: 0 }}>
                   <span style={label}>Customer *</span>
                   <input
                     ref={customerInputRef}
@@ -840,19 +967,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                       ))}
                     </div>
                   )}
-                  {c && !editOrder && (
-                    <div style={hint}>
-                      Price list {c.price_list_num ?? "base"} · {[c.cus_grp01, c.cus_grp02, c.cus_grp03].filter(Boolean).join(" / ")}
-                      {c.phone ? ` · ☎ ${c.phone}` : ""}
-                      {detail?.login
-                        ? <> · <span style={{ color: "#059669" }}>visible in the customer&apos;s portal ({detail.login.email})</span></>
-                        : <> · <span style={{ color: "#B45309" }}>no portal login — only admins will see this order</span></>}
-                    </div>
-                  )}
                 </div>
 
                 {/* Warehouse */}
-                <div>
+                <div style={{ width: HEADER_SMALL_W }}>
                   <span style={label}>Warehouse *</span>
                   <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                     <select style={{ ...field, flex: 1, minWidth: 0 }} value={warehouse} disabled={!detail} onChange={(e) => changeWarehouse(e.target.value)}>
@@ -866,11 +984,20 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                     </button>
                   </div>
                   <style>{"@keyframes spin { to { transform: rotate(360deg); } }"}</style>
-                  {!editOrder && <div style={hint}>Avail Qty is this warehouse&apos;s stock (last inventory sync).</div>}
                 </div>
 
+                {/* SO date (create only) — SAP DocDate */}
+                {!editOrder && (
+                  <div style={{ width: HEADER_SMALL_W }}>
+                    <span style={label}>SO date</span>
+                    <input type="date" style={field} value={soDate} min={minDate}
+                      title={minDate ? "Today or later (back dates are off in Settings)" : undefined}
+                      onChange={(e) => setDocDate(e.target.value)} />
+                  </div>
+                )}
+
                 {/* Supervisor */}
-                <div>
+                <div style={{ width: HEADER_SMALL_W }}>
                   <span style={label}>Sales supervisor</span>
                   <select style={field} value={supervisor} disabled={!detail} onChange={(e) => setSupervisor(e.target.value)}>
                     <option value="">— None —</option>
@@ -880,34 +1007,36 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                 </div>
 
                 {!editOrder && (<>
-                {/* Bill to */}
-                <div style={{ gridColumn: "span 2", minWidth: 0 }}>
+                {/* Bill to / Ship to — the options show customer_addresses.full_address */}
+                <div style={{ flexBasis: "100%", height: 0 }} aria-hidden />
+                <div style={{ width: HEADER_ADDRESS_W, maxWidth: "100%", minWidth: 0 }}>
                   <span style={label}>Bill to</span>
-                  <select style={field} value={billTo} disabled={!detail || detail.billTo.length === 0} onChange={(e) => setBillTo(e.target.value)}>
+                  <select style={{ ...field, textOverflow: "ellipsis" }} value={billTo} title={detail && billTo ? flatAddress(detail.billTo, billTo) : undefined}
+                    disabled={!detail || detail.billTo.length === 0} onChange={(e) => setBillTo(e.target.value)}>
                     {detail && detail.billTo.length === 0 && <option value="">No bill-to address in SAP</option>}
                     {!detail && <option value="">—</option>}
-                    {detail?.billTo.map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
+                    {detail?.billTo.map((a) => <option key={a.name} value={a.name}>{flatAddress(detail.billTo, a.name)}</option>)}
                   </select>
-                  {detail && billTo && <div style={hint}>{addressOf(detail.billTo, billTo) || "—"}</div>}
                 </div>
 
-                {/* Ship to */}
-                <div style={{ gridColumn: "span 2", minWidth: 0 }}>
+                <div style={{ width: HEADER_ADDRESS_W, maxWidth: "100%", minWidth: 0 }}>
                   <span style={label}>Ship to</span>
-                  <select style={field} value={shipTo} disabled={!detail || detail.shipTo.length === 0} onChange={(e) => setShipTo(e.target.value)}>
+                  <select style={{ ...field, textOverflow: "ellipsis" }} value={shipTo} title={detail && shipTo ? flatAddress(detail.shipTo, shipTo) : undefined}
+                    disabled={!detail || detail.shipTo.length === 0} onChange={(e) => setShipTo(e.target.value)}>
                     {detail && detail.shipTo.length === 0 && <option value="">No ship-to address in SAP</option>}
                     {!detail && <option value="">—</option>}
-                    {detail?.shipTo.map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
+                    {detail?.shipTo.map((a) => <option key={a.name} value={a.name}>{flatAddress(detail.shipTo, a.name)}</option>)}
                   </select>
-                  {detail && shipTo && <div style={hint}>{addressOf(detail.shipTo, shipTo) || "—"}</div>}
                 </div>
 
-                {/* Order email = SAP Electronic Invoice email (U_InvEmail) */}
-                <div style={{ gridColumn: "span 2", minWidth: 0 }}>
+                {/* Phone / Order email (SAP U_InvEmail) — the customer's own, read-only */}
+                <div style={{ width: 150, minWidth: 0 }}>
+                  <span style={label}>Phone</span>
+                  <input style={readOnlyField} value={contactPhone} readOnly tabIndex={-1} placeholder="—" title={contactPhone || undefined} />
+                </div>
+                <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                   <span style={label}>Email (E-invoice)</span>
-                  <input type="text" inputMode="email" style={field} value={contactEmail} maxLength={100} disabled={!detail}
-                    placeholder="tuan@gmail.com; trongtri@yahoo.com" onChange={(e) => setContactEmail(e.target.value)} />
-                  <div style={hint}>Separate several emails with &quot;;&quot; — e.g. tuan@gmail.com; trongtri@yahoo.com; minhuy@imv.com.vn</div>
+                  <input style={readOnlyField} value={contactEmail} readOnly tabIndex={-1} placeholder="—" title={contactEmail || undefined} />
                 </div>
                 </>)}
               </div>
@@ -932,13 +1061,12 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                     </select>
                   </div>
                   <div style={{ width: 250 }}>
-                    <span style={label}>Phone number *</span>
-                    <input style={{ ...field, borderColor: contactPhone.trim() ? undefined : "#F87171" }} value={contactPhone} maxLength={50} onChange={(e) => setContactPhone(e.target.value)} />
+                    <span style={label}>Phone number</span>
+                    <input style={readOnlyField} value={contactPhone} readOnly tabIndex={-1} placeholder="—" title={contactPhone || undefined} />
                   </div>
                   <div style={{ width: 280 }}>
                     <span style={label}>Email</span>
-                    <input type="text" inputMode="email" style={field} value={contactEmail} maxLength={100} placeholder="tuan@gmail.com; trongtri@yahoo.com" onChange={(e) => setContactEmail(e.target.value)} />
-                    <div style={hint}>E-invoice email(s), separated by &quot;;&quot; — e.g. tuan@gmail.com; trongtri@yahoo.com; minhuy@imv.com.vn</div>
+                    <input style={readOnlyField} value={contactEmail} readOnly tabIndex={-1} placeholder="—" title={contactEmail || undefined} />
                   </div>
                 </div>
               )}
@@ -1002,6 +1130,15 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
               <span style={hint}>
                 {repricing ? "Updating prices…" : lines.length > 0 ? `${lines.length} item${lines.length > 1 ? "s" : ""}` : ""}
               </span>
+              <label
+                title={!c ? "Select a customer first" : !isFocCust && !hasReasonLines ? `${c.sap_card_code} is not a FOC customer (Settings → FOC customers)` : reasonLocked ?? "FOC order: Reason / FOC Price / FOC Total columns"}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.875rem", fontWeight: 700, whiteSpace: "nowrap",
+                  cursor: !c || (!isFocCust && !hasReasonLines) || reasonLocked ? "not-allowed" : "pointer",
+                  opacity: !c || (!isFocCust && !hasReasonLines) ? 0.45 : 1 }}>
+                <input type="checkbox" checked={showFoc} disabled={!c || (!isFocCust && !hasReasonLines) || !!reasonLocked}
+                  onChange={(e) => toggleFoc(e.target.checked)} />
+                FOC
+              </label>
             </div>
 
             {/* ── Lines ── */}
@@ -1013,7 +1150,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                   <p style={hint}>{detail ? "Search above — Enter adds the highlighted item and moves to its quantity." : "Their addresses, warehouse and supervisor fill in automatically."}</p>
                 </div>
               ) : (
-                <table style={{ ...styles.table, tableLayout: "fixed", minWidth: 1040 }}>
+                <table style={{ ...styles.table, tableLayout: "fixed", minWidth: showFoc ? 1232 : 1040 }}>
                   {/* Fixed widths for everything but the name, which takes the rest —
                       a long name can never push the numbers out of view. */}
                   <colgroup>
@@ -1023,12 +1160,11 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                     <col style={{ width: 100 }} />
                     <col style={{ width: 60 }} />
                     <col style={{ width: 104 }} />
-                    <col style={{ width: 66 }} />
-                    <col style={{ width: 66 }} />
-                    <col style={{ width: 66 }} />
+                    {!showFoc && <><col style={{ width: 66 }} /><col style={{ width: 66 }} /><col style={{ width: 66 }} /></>}
                     <col style={{ width: 104 }} />
                     <col style={{ width: 120 }} />
-                    <col style={{ width: 48 }} />
+                    {showFoc && <><col style={{ width: 170 }} /><col style={{ width: 104 }} /><col style={{ width: 116 }} /></>}
+                    <col style={{ width: showFoc ? 76 : 48 }} />
                   </colgroup>
                   <thead>
                     <tr>
@@ -1038,26 +1174,34 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                       <th style={{ ...th, textAlign: "right" }}>Qty</th>
                       <th style={th}>UoM</th>
                       <th style={{ ...th, textAlign: "right" }} title="Price after STD (period) discount">Base Price</th>
+                      {!showFoc && <>
                       <th style={{ ...th, textAlign: "right" }}>STD Disc %</th>
                       <th style={{ ...th, textAlign: "right" }}>CT Disc %</th>
                       <th style={{ ...th, textAlign: "right" }}>PM Disc %</th>
+                      </>}
                       <th style={{ ...th, textAlign: "right" }}>Unit Price</th>
                       <th style={{ ...th, textAlign: "right" }}>Line Total</th>
+                      {showFoc && <>
+                      <th style={th} title="SAP line Reason (U_Reason). FOC reasons (302001 / 302002 / 302003) make the line free: Unit Price 0, value in FOC Price / FOC Total">Reason</th>
+                      <th style={{ ...th, textAlign: "right" }} title="U_FOCPrice — FOC lines only; the price-list price by default">FOC Price</th>
+                      <th style={{ ...th, textAlign: "right" }} title="U_FOCLineTotal — FOC lines only; FOC Price x Qty by default">FOC Total</th>
+                      </>}
                       <th style={th}></th>
                     </tr>
                   </thead>
                   <tbody>
-                    {priced.map(({ line, promoPct, unit, total: lineTotal, giveaway, freeQty, extraQty }) => {
+                    {priced.map(({ line, promoPct, unit, total: lineTotal, giveaway, freeQty, extraQty, foc, focPrice, focTotal: lineFocTotal }) => {
                       const p = line.product;
                       const over = p.availableQty != null && line.qty > (p.availableQty ?? 0);
                       const giftSame = giveaway && giveaway.giveItemCode === p.sapItemCode;
                       return [
-                        <tr key={line.uid} style={{ background: line.unavailable ? "#FEF2F2" : undefined }}>
+                        <tr key={line.uid} style={{ background: line.unavailable || dupLines.includes(line) ? "#FEF2F2" : foc ? "#FFFBEB" : undefined }}>
                           <td style={{ ...td, fontFamily: "monospace", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={p.sapItemCode}>{p.sapItemCode}</td>
                           <td style={td}>
                             <ClampedName text={itemName(p)} expanded={expandedNames.has(line.uid)} onToggle={() => toggleName(line.uid)} />
                             {line.unavailable && <div style={{ ...hint, color: "#DC2626" }}>Not available for this customer in {warehouse} — remove it or pick another warehouse.</div>}
-                            {(p.promotionOptions.length > 0 && (promoPct > 0 || p.promotionOptions.length > 1) || p.giveawayOptions.length > 0) && (
+                            {dupLines.includes(line) && <div style={{ ...hint, color: "#DC2626" }}>This item is already on the order with the same programs and reason — change that line&apos;s quantity, or give this one another reason.</div>}
+                            {!foc && (p.promotionOptions.length > 0 && (promoPct > 0 || p.promotionOptions.length > 1) || p.giveawayOptions.length > 0) && (
                               <div style={{ display: "flex", flexWrap: "nowrap", gap: 4, marginTop: 4, minWidth: 0, overflow: "hidden" }}>
                                 {p.promotionOptions.length > 0 && (promoPct > 0 || p.promotionOptions.length > 1) && (
                                   <ProgramChip
@@ -1091,20 +1235,59 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <input
                               ref={(el) => { if (el) qtyRefs.current.set(line.uid, el); else qtyRefs.current.delete(line.uid); }}
                               type="number" min={1} step={1} value={line.qty || ""}
-                              onChange={(e) => updateLine(line.uid, { qty: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+                              onChange={(e) => updateLine(line.uid, { qty: Math.max(0, Math.floor(Number(e.target.value) || 0)), focTotal: null })}
                               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); itemInputRef.current?.focus(); } }}
                               style={{ ...styles.input, width: "100%", boxSizing: "border-box", textAlign: "right", padding: "0.3rem 0.5rem", borderColor: over || !line.qty ? "#F87171" : undefined }}
                             />
                           </td>
                           <td style={td}>{p.uom}</td>
                           <td style={num_}>{money(p.basePrice)}</td>
+                          {!showFoc && <>
                           <td style={num_}>{pct(p.periodDiscPct)}</td>
                           <td style={num_}>{pct(p.contractDiscPct)}</td>
                           <td style={num_}>{pct(promoPct)}</td>
+                          </>}
                           <td style={{ ...num_, fontWeight: 700 }}>{money(unit)}</td>
                           <td style={{ ...num_, fontWeight: 700 }}>{money(lineTotal)}</td>
+                          {showFoc && <>
                           <td style={td}>
-                            <button onClick={() => removeLine(line.uid)} aria-label={`Remove ${p.sapItemCode}`} title="Remove" style={{ ...btn("secondary"), padding: "0.25rem 0.5rem" }}>🗑</button>
+                            <select
+                              value={line.reasonCode ?? ""}
+                              onChange={(e) => setReason(line.uid, e.target.value)}
+                              disabled={!reasons.ready || reasons.list.length === 0 || !!reasonLocked}
+                              title={reasons.error || (!reasons.ready ? "Needs a database update first: node scripts/migrate_order_line_reason.mjs --apply"
+                                : reasonLocked ? `${reasonLocked}${line.reasonCode ? ` — ${line.reasonCode} ${reasons.list.find((r) => r.code === line.reasonCode)?.name ?? ""}` : ""}`
+                                : line.reasonCode ? `${line.reasonCode} — ${reasons.list.find((r) => r.code === line.reasonCode)?.name ?? ""}` : "No reason")}
+                              style={{ ...styles.input, width: "100%", boxSizing: "border-box", padding: "0.3rem 0.4rem", fontSize: "0.8125rem" }}
+                            >
+                              <option value="">—</option>
+                              {reasonGroups.map(([g, list]) => (
+                                <optgroup key={g} label={REASON_GROUPS[g] ?? (g ? `Type ${g}` : "Other")}>
+                                  {list.map((r) => <option key={r.code} value={r.code}>{r.code} - {r.name}</option>)}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </td>
+                          <td style={num_}>
+                            {foc ? (
+                              <AmountInput value={focPrice} disabled={!!reasonLocked}
+                                onChange={(v) => updateLine(line.uid, { focPrice: v, focTotal: null })}
+                                title={reasonLocked ?? "FOC Price (U_FOCPrice) — the price-list price by default"}
+                                style={{ ...styles.input, width: "100%", boxSizing: "border-box", textAlign: "right", padding: "0.3rem 0.4rem" }} />
+                            ) : <span style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</span>}
+                          </td>
+                          <td style={num_}>
+                            {foc ? (
+                              <AmountInput value={lineFocTotal} disabled={!!reasonLocked}
+                                onChange={(v) => updateLine(line.uid, { focTotal: v })}
+                                title={reasonLocked ?? "FOC Total (U_FOCLineTotal) — FOC Price x Qty by default"}
+                                style={{ ...styles.input, width: "100%", boxSizing: "border-box", textAlign: "right", padding: "0.3rem 0.4rem", fontWeight: 700 }} />
+                            ) : <span style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</span>}
+                          </td>
+                          </>}
+                          <td style={{ ...td, whiteSpace: "nowrap" }}>
+                            {showFoc && <button onClick={() => copyLine(line.uid)} aria-label={`Add another line for ${p.sapItemCode}`} title="Add another line for this item (e.g. part of the quantity as FOC)" style={{ ...btn("secondary"), padding: "0.25rem 0.375rem", marginRight: 4 }}>⧉</button>}
+                            <button onClick={() => removeLine(line.uid)} aria-label={`Remove ${p.sapItemCode}`} title="Remove" style={{ ...btn("secondary"), padding: "0.25rem 0.375rem" }}>🗑</button>
                           </td>
                         </tr>,
                         extraQty > 0 ? (
@@ -1125,9 +1308,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <td style={num_}>{num(extraQty)}</td>
                             <td style={td}>{p.uom}</td>
                             <td style={num_}>0₫</td>
-                            <td style={num_}></td><td style={num_}></td><td style={num_}></td>
+                            {!showFoc && <><td style={num_}></td><td style={num_}></td><td style={num_}></td></>}
                             <td style={num_}>0₫</td>
                             <td style={num_}>0₫</td>
+                            {showFoc && <><td style={td}></td><td style={num_}></td><td style={num_}></td></>}
                             <td style={td}></td>
                           </tr>
                         ) : null,
@@ -1149,9 +1333,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <td style={num_}>{num(freeQty)}</td>
                             <td style={td}>{p.uom}</td>
                             <td style={num_}>0₫</td>
-                            <td style={num_}></td><td style={num_}></td><td style={num_}></td>
+                            {!showFoc && <><td style={num_}></td><td style={num_}></td><td style={num_}></td></>}
                             <td style={num_}>0₫</td>
                             <td style={num_}>0₫</td>
+                            {showFoc && <><td style={td}></td><td style={num_}></td><td style={num_}></td></>}
                             <td style={td}></td>
                           </tr>
                         ) : null,
@@ -1164,8 +1349,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                       const buyQty = priced.reduce((t, x) => t + x.line.qty, 0);
                       const freeQty = priced.reduce((t, x) => t + x.freeQty + x.extraQty, 0);
                       const rows = [
-                        { key: "buy", label: "Total", qty: buyQty, total: money(total), bg: "var(--bg-secondary, #F8FAFC)" },
-                        ...(freeQty > 0 ? [{ key: "free", label: "🎁 Free items", qty: freeQty, total: money(0), bg: "#ECFDF5" }] : []),
+                        { key: "buy", label: "Total", qty: buyQty, total: money(total), foc: focTotal > 0 || priced.some((x) => x.foc) ? money(focTotal) : "", bg: "var(--bg-secondary, #F8FAFC)" },
+                        ...(freeQty > 0 ? [{ key: "free", label: "🎁 Free items", qty: freeQty, total: money(0), foc: "", bg: "#ECFDF5" }] : []),
                       ];
                       return rows.map((r, i) => {
                         const cell: CSSProperties = {
@@ -1179,8 +1364,12 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <td style={cell}>{r.label}</td>
                             <td style={cell}></td>
                             <td style={big}>{num(r.qty)}</td>
-                            <td style={cell}></td><td style={cell}></td><td style={cell}></td><td style={cell}></td><td style={cell}></td><td style={cell}></td>
+                            <td style={cell}></td><td style={cell}></td>
+                            {!showFoc && <><td style={cell}></td><td style={cell}></td><td style={cell}></td></>}
+                            <td style={cell}></td>
                             <td style={{ ...cell, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{r.total}</td>
+                            {showFoc && <><td style={cell}></td><td style={cell}></td>
+                            <td style={{ ...cell, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }} title="FOC Total (U_FOCbefTax)">{r.foc}</td></>}
                             <td style={cell}></td>
                           </tr>
                         );

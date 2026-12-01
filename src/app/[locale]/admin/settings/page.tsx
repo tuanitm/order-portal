@@ -68,6 +68,9 @@ export default function SettingsPage() {
   // Accountant (AR / Credit Control) approval of pushed Sales Orders.
   const [soApprovalRequired, setSoApprovalRequired] = useState(false);
   const [soApprovalFromDate, setSoApprovalFromDate] = useState("");
+  const [allowBackDate, setAllowBackDate] = useState(false);
+  // "FOC customers": SAP customer codes, comma-separated.
+  const [focCustomers, setFocCustomers] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState("");
   // SAP sync groups (Master Data / Price List / Discount / Promotion / SO status), each on its own interval.
@@ -183,6 +186,8 @@ export default function SettingsPage() {
       setPostSoMode(data.schedule.post_so_mode === "sales_order" ? "sales_order" : "draft");
       setSoApprovalRequired(!!data.schedule.so_approval_required);
       setSoApprovalFromDate(data.schedule.so_approval_from_date || "");
+      setAllowBackDate(!!data.schedule.allow_back_date);
+      setFocCustomers(data.schedule.foc_customers || "");
     }
     if (Array.isArray(data.groups)) setGroups(data.groups);
     setGroupTableReady(data.groupTableReady !== false);
@@ -200,11 +205,12 @@ export default function SettingsPage() {
       const res = await fetch("/api/admin/settings/sync-schedule", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isEnabled, intervalHours, postSoMode, soApprovalFromDate: soApprovalFromDate || null }),
+        body: JSON.stringify({ isEnabled, intervalHours, postSoMode, soApprovalFromDate: soApprovalFromDate || null, allowBackDate, focCustomers }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save");
       setSchedule(data.schedule);
+      if (data.schedule) setFocCustomers(data.schedule.foc_customers || "");
       setMessage("Saved.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Failed to save");
@@ -355,6 +361,26 @@ export default function SettingsPage() {
                   )}
                   <span style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>
                     SAP approval requests for Sales Orders (SO Approval) and AR Invoices (AR Invoice — including ones raised in the SAP client), and Return Requests entered in SAP (Return Request), are synced from SAP only with DocDate on or after this date{soApprovalFromDate ? "" : " (empty = all SOs; for AR Invoices only those still pending; for Return Requests only open ones)"}. Saved with the settings below.
+                  </span>
+                </label>
+                <label style={{ display: "flex", alignItems: "flex-start", gap: "0.625rem", marginTop: "0.875rem", cursor: "pointer" }}>
+                  <input type="checkbox" checked={allowBackDate} onChange={(e) => setAllowBackDate(e.target.checked)} style={{ marginTop: 2 }} />
+                  <span>
+                    <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--text-primary, #0F172A)" }}>SO AR RR back date</span>
+                    <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>
+                      Allow a date before today on Sales Orders (create order — Admin and Sales portal), AR Invoices and Return Requests.
+                      Unchecked (default): only today or a later date can be chosen. Saved with the settings below.
+                    </span>
+                  </span>
+                </label>
+                <label style={{ display: "block", marginTop: "0.875rem" }}>
+                  <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--text-primary, #0F172A)" }}>FOC customers</span>
+                  <input type="text" value={focCustomers} onChange={(e) => setFocCustomers(e.target.value)}
+                    placeholder="e.g. OTIC0101, MTSM0104, ECSC0201"
+                    style={{ display: "block", width: "100%", maxWidth: 640, boxSizing: "border-box", marginTop: 4, padding: "0.4rem 0.6rem", border: "1px solid var(--color-gray-200, #E2E8F0)", borderRadius: 6, fontSize: "0.8125rem" }} />
+                  <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary, #64748B)", marginTop: 4 }}>
+                    SAP customer codes separated by &quot;,&quot;. Only orders for these customers show the Reason / FOC Price / FOC Total columns
+                    (create and edit order — Admin and Sales portal); other customers can&apos;t have FOC lines. Empty = no FOC customers. Saved with the settings below.
                   </span>
                 </label>
               </div>

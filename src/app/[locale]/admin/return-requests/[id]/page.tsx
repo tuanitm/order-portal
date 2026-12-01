@@ -7,6 +7,7 @@ import { styles, btn, BackLink, Badge } from "../../adminUi";
 import { useStaffBase } from "../../layout";
 import { money, dmy } from "../../ar-invoices/arUi";
 import { RR_STATUS, RR_REASONS } from "../rrUi";
+import { useBackDate } from "../../useBackDate";
 
 /**
  * Return Request — new / edit / view. Lines come from posted AR Invoices
@@ -130,6 +131,7 @@ function Picker<T>({ value, placeholder, disabled, search, render, onPick }: {
 
 export default function ReturnRequestPage() {
   const { id } = useParams<{ id: string }>();
+  const { minDate } = useBackDate(); // Settings → "SO AR RR back date"
   const isNew = id === "new";
   const base = useStaffBase();
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -530,7 +532,7 @@ export default function ReturnRequestPage() {
           </div>
           <div style={{ width: 160 }}>
             <span style={label}>Request date *</span>
-            <input type="date" style={input} disabled={!editable} value={h.docDate} onChange={(e) => setH({ ...h, docDate: e.target.value })} />
+            <input type="date" style={input} disabled={!editable} value={h.docDate} min={minDate} onChange={(e) => setH({ ...h, docDate: e.target.value })} />
           </div>
           <div style={{ width: 220 }}>
             <span style={label}>Return to warehouse *</span>

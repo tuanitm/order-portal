@@ -25,6 +25,8 @@ export interface GiftRule { code: string | null; name: string | null; buyQty: nu
 export interface GiveawayOption extends GiftRule { extra?: GiftRule }
 
 export interface ProductWithPricing extends Product {
+  /** The customer's price-list (channel) price before Period Discount — the default FOC Price of a FOC line. */
+  listPrice?: number;
   displayPrice: number;
   specialPrice: number | null;
   discountPercent: number | null;

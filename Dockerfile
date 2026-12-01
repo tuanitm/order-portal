@@ -40,6 +40,9 @@ COPY --chown=nextjs:nodejs scripts/daily-sync.mjs ./scripts/daily-sync.mjs
 # The HANA query behind Promotion Discount sync — read from the working
 # directory at runtime (src/lib/hana/sync.ts), not bundled into the build.
 COPY --from=builder --chown=nextjs:nodejs /app/promotion_program.sql ./promotion_program.sql
+# Fonts of the Sales Order PDF export (SAP layout SAL_SO01 — src/lib/salesOrderPrint),
+# read from the working directory at runtime.
+COPY --from=builder --chown=nextjs:nodejs /app/assets/fonts ./assets/fonts
 
 # config.json, .env and scripts/.encryption_key hold secrets: they are NOT
 # baked into the image — docker-compose.yml mounts them read-only.

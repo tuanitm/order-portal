@@ -1,11 +1,11 @@
-import { cleanStaffEmail } from "@/lib/customerContact";
 import { getPool, query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import type { AdminSession } from "@/lib/auth/adminSession";
 import type { SessionUser } from "@/lib/auth/session";
 import type { ProductWithPricing } from "@/types/product";
 import { getAllowedBrandCodes } from "@/lib/adminScope";
-import { buildOrderLines, priceItemsForCustomer, getOrderWarehouses, type SelfCreateCustomerRow, type SelfCreateLineRequest } from "@/lib/adminOrderCreate";
+import { buildOrderLines, priceItemsForCustomer, getOrderWarehouses, lineRequestKey, type SelfCreateCustomerRow, type SelfCreateLineRequest } from "@/lib/adminOrderCreate";
+import { checkLineReasons, orderLineReasonReady, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError } from "@/lib/orderReasons";
 import { roundOrderLines, orderTotalsOf, insertOrderLines } from "@/lib/orderCreate";
 import { getBasePriceListNum } from "@/lib/sap-b1/sync";
 import { getVisibleWarehousesForCustomerGroup } from "@/lib/warehouseVisibility";
@@ -199,19 +199,46 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
   if (lock) throw new OrderEditError(`${lock} — it can no longer be edited here`, 409);
   const companyId = getCompanyId();
 
-  // ── Lines: one per SKU + program (same SKU with the same programs = quantities added;
-  //    different programs stay separate lines, e.g. an Import Excel split) ──
+  // Line Reason / FOC are staff-only: a customer's own edit can't see them, so it
+  // isn't allowed to rebuild (and drop) lines staff gave a reason.
+  if (!opts.staff && (await orderLineReasonReady())) {
+    const r = await queryOne<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM order_lines WHERE company_id = ? AND order_id = ? AND reason_code IS NOT NULL`, [companyId, order.id]
+    );
+    if (Number(r?.n) > 0) throw new OrderEditError("This order has FOC / reason lines set by our staff — please ask your sales contact to change it", 409);
+  }
+
+  // ── Lines: one per SKU + program + reason (same SKU with the same programs = quantities added;
+  //    different programs / reasons stay separate lines, e.g. an Import Excel split, sale + FOC) ──
   const merged = new Map<string, SelfCreateLineRequest>();
   for (const l of Array.isArray(input.lines) ? input.lines : []) {
     const code = String(l?.sapItemCode ?? "").trim();
     if (!code) continue;
     const qty = Math.floor(Number(l.quantity));
-    const key = `${code.toUpperCase()}|${l.promotionCode ?? ""}|${l.giveawayKey ?? ""}`;
+    const reason = opts.staff ? { reasonCode: l.reasonCode || null, focPrice: l.focPrice ?? null, focLineTotal: l.focLineTotal ?? null } : {};
+    const key = lineRequestKey({ sapItemCode: code, promotionCode: l.promotionCode ?? null, giveawayKey: l.giveawayKey ?? null, ...reason });
     const prev = merged.get(key);
-    if (prev) prev.quantity += qty;
-    else merged.set(key, { sapItemCode: code, quantity: qty, promotionCode: l.promotionCode ?? null, giveawayKey: l.giveawayKey ?? null });
+    if (prev) { prev.quantity += qty; prev.focLineTotal = null; } // merged → FOC Total = FOC Price x the summed qty
+    else merged.set(key, { sapItemCode: code, quantity: qty, promotionCode: l.promotionCode ?? null, giveawayKey: l.giveawayKey ?? null, ...reason });
   }
   const requested = [...merged.values()].filter((l) => l.quantity !== 0);
+  // Staff who may not set reasons (Accountant, System Admin), or a customer no longer in
+  // Settings → FOC customers: every reason line must be one the order already has — same item,
+  // reason and FOC Price (its quantity may change, or it may be removed).
+  const focCustomer = await isFocCustomer(order.sap_card_code);
+  if (opts.staff && (!canEnterOrderReasons(opts.staff) || !focCustomer) && requested.some((l) => l.reasonCode)) {
+    const keyOf = (code: string, reason: string | null | undefined, focPrice: unknown) =>
+      `${code.toUpperCase()}|${reason ?? ""}|${focPrice === null || focPrice === undefined || focPrice === "" ? "" : Math.round(Number(focPrice))}`;
+    const had = (await orderLineReasonReady())
+      ? await query<{ sap_item_code: string; reason_code: string; foc_price: string | null }[]>(
+          `SELECT sap_item_code, reason_code, foc_price FROM order_lines WHERE company_id = ? AND order_id = ? AND reason_code IS NOT NULL`, [companyId, order.id])
+      : [];
+    const allowed = new Set(had.map((l) => keyOf(l.sap_item_code, l.reason_code, l.foc_price)));
+    const changed = requested.filter((l) => l.reasonCode && !allowed.has(keyOf(l.sapItemCode, l.reasonCode, l.focPrice)));
+    if (changed.length) {
+      throw new OrderEditError(`${!focCustomer ? focCustomerError(order.sap_card_code ?? "This customer") : REASON_INPUT_ERROR} — ${changed.map((l) => l.sapItemCode).join(", ")}`, 403);
+    }
+  }
   if (requested.length === 0) throw new OrderEditError("Keep at least one item on the order — use Cancel Order to cancel it");
   if (requested.length > MAX_LINES) throw new OrderEditError(`At most ${MAX_LINES} items per order`);
 
@@ -237,6 +264,11 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
     if (brand && p.brandCode && p.brandCode !== brand) {
       problems.push(`${p.sapItemCode}: brand ${p.brandName || p.brandCode} — this order is brand ${brand}; create a new order for it`);
     }
+  }
+  try {
+    problems.push(...(await checkLineReasons(requested)));
+  } catch {
+    throw new OrderEditError("Could not read SAP's reason list (@MDM_GE_REASON) — try again", 502);
   }
   const built = buildOrderLines(products, requested.filter((l) => !otherBrand.has(l.sapItemCode.toUpperCase())));
   problems.push(...built.problems);
@@ -272,17 +304,7 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
     }
   }
   if (input.remark !== undefined) set("remark", String(input.remark ?? "").trim().slice(0, 1000) || null);
-  // Contact phone / email: staff only — a customer's own edit can't change them.
-  if (opts.staff && input.contactPhone !== undefined) {
-    const phone = String(input.contactPhone ?? "").trim().slice(0, 50);
-    if (!phone) throw new OrderEditError("Enter a contact phone");
-    set("contact_phone", phone);
-  }
-  if (opts.staff && input.contactEmail !== undefined) {
-    const email = cleanStaffEmail(input.contactEmail);
-    if (!email.ok) throw new OrderEditError(email.error);
-    set("contact_email", email.value);
-  }
+  // Contact phone / email come from the customer master (customers.phone / customers.email) — no edit can change them.
   set("edited_at", new Date());
   // In SAP already → "changes pending" until Update SAP (same flag as the header / quantity edit).
   if (order.sap_doc_entry) set("sap_outdated_at", new Date());

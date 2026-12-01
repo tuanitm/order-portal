@@ -377,6 +377,8 @@ export function mapRowToProductWithPricing(row: ProductRow): ProductWithPricing 
     // comment above for why this, not the raw Channel Price, is what's
     // shown as "Base Price"/the strikethrough.
     basePrice,
+    // The customer's price-list price before any discount — the default FOC Price (U_FOCPrice).
+    listPrice: channelBasePrice,
     imageUrl: row.image_url,
     isActive: !!row.is_active,
     displayPrice,

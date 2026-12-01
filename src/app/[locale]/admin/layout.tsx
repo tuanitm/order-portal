@@ -32,7 +32,9 @@ export function useStaffBase() {
 }
 
 /** Pages that exist under /sales (Sales users see only these, within their role's functions). */
-const SALES_AREA_PAGES = new Set(["orders", "inventory", "sales-detail", "change-password"]);
+const SALES_AREA_PAGES = new Set(["orders", "transfer-request", "inventory", "sales-detail", "change-password"]);
+/** Pages only in the Sales area (/sales) — never in /admin or /account. */
+const SALES_ONLY_PAGES = new Set(["transfer-request"]);
 // /account — the Accountant (AR / Credit Control) area: its menu is whatever
 // functions the Accountant role has (SO Approval always), like /admin.
 
@@ -240,6 +242,11 @@ const NAV_GROUPS: NavGroup[] = [
     items: [{ key: "orders", label: "Orders", href: "orders", icon: "🧾" }],
   },
   {
+    // Sales portal only (SALES_ONLY_PAGES) — the group is hidden in /admin and /account.
+    label: "Transfer Request", icon: "🔁",
+    items: [{ key: "transfer-request", label: "Transfer Request", href: "transfer-requests", icon: "🔁" }],
+  },
+  {
     label: "SO Approval", icon: "✅",
     items: [{ key: "so-approval", label: "SO Approval", href: "approvals", icon: "✅" }],
   },
@@ -377,6 +384,7 @@ export function StaffShell({ children, area }: { children: React.ReactNode; area
   const canSee = (item: NavItem): boolean =>
     session.mustChangePassword ? item.key === "change-password"
     : area === "sales" && !SALES_AREA_PAGES.has(item.key) ? false
+    : area !== "sales" && SALES_ONLY_PAGES.has(item.key) ? false
     : item.key === "change-password" ? true
     : item.accountantOnly ? area === "account" && session.kind === "account" && session.permissions.includes(item.accountantOnly)
     : (item as { rootOnly?: boolean }).rootOnly ? session.isSuperAdmin

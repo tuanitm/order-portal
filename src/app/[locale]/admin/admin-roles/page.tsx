@@ -48,6 +48,7 @@ const FUNCTION_LABEL: Record<string, string> = {
   "catalog-visibility": "Catalog Visibility", items: "Items", "item-groups": "Item Groups", "price-lists": "Price Lists",
   warehouses: "Warehouses", "contract-discounts": "Contract Discount", promotions: "Promotion Discount", orders: "Orders", inventory: "Inventory",
   "so-approval": "SO Approval", "ar-aging": "AR Aging", "sales-detail": "Sales Detail", "ar-invoice": "AR Invoice (CK)", "return-request": "Return Request",
+  "transfer-request": "Transfer Request (Sales)",
 };
 
 interface Draft {
