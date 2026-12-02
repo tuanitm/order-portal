@@ -1,4 +1,4 @@
-import { allEmails } from "@/lib/customerContact";
+import { allEmails, cleanOrderEmails } from "@/lib/customerContact";
 import { backDateError, getAllowBackDate, orderDocDateReady } from "@/lib/backDate";
 import { vnToday } from "@/lib/vnTime";
 import { NextRequest, NextResponse } from "next/server";
@@ -41,9 +41,11 @@ async function POSTHandler(request: NextRequest) {
 
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
-  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, lines, docDate: rawDocDate } = body as {
+  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, lines, docDate: rawDocDate, contactEmail: rawEmail } = body as {
     customer?: string; warehouse?: string; billTo?: string | null; shipTo?: string | null;
     supervisor?: string | null; remark?: string | null; lines?: SelfCreateLineRequest[];
+    /** Order (E-invoice, SAP U_InvEmail) email(s), "a@x.vn; b@y.vn"; omitted = the customer master's. */
+    contactEmail?: string | null;
     /** SO date (YYYY-MM-DD) → SAP DocDate; omitted = today. */
     docDate?: string | null;
   };
@@ -61,6 +63,10 @@ async function POSTHandler(request: NextRequest) {
       return NextResponse.json({ error: "Choosing an SO date other than today needs a database update first: node scripts/migrate_back_date.mjs --apply" }, { status: 409 });
     }
   }
+
+  // Staff may change the order email — one address, or several separated by ";".
+  const typedEmail = cleanOrderEmails(rawEmail);
+  if (!typedEmail.ok) return NextResponse.json({ error: "Wrong email format" }, { status: 400 });
 
   if (!cardCode) return NextResponse.json({ error: "Select a customer" }, { status: 400 });
   if (!warehouse) return NextResponse.json({ error: "Select a warehouse" }, { status: 400 });
@@ -136,8 +142,8 @@ async function POSTHandler(request: NextRequest) {
         customerName: customer.card_name || customer.sap_card_code,
         deliveryAddress: shipping?.full_address ?? null,
         contactPhone: customer.phone?.trim() || "",
-        // Phone / email are always the customer master's (customers.phone / customers.email) — staff can't change them.
-        contactEmail: allEmails(customer.email) || null,
+        // Phone is always the customer master's; the email defaults to it (customers.email) and staff may change it.
+        contactEmail: typedEmail.value || allEmails(customer.email) || null, // empty = the customer master's
         remark: remark?.trim() || null,
         language: login?.language ?? "vi",
         createdByAdminId: session.adminId,

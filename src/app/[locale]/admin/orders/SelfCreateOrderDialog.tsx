@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, type CSSProperties, type KeyboardEvent } from "react";
+import { cleanOrderEmails } from "@/lib/orderEmail";
 import { useBackDate } from "../useBackDate";
 import { styles, btn, Badge } from "../adminUi";
 import { useStaffBase } from "../layout";
@@ -364,7 +365,12 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   /** Pre-fill from an existing order (Duplicate); everything stays editable. */
   initial?: DuplicateSource;
   /** Edit that order (with `initial` = its current content) instead of creating a new one. */
-  editOrder?: { orderId: number; orderNumber: string; previousTotal: number };
+  /**
+   * Edit an existing order. `inSap`: it is already in SAP (Adm Confirmed) — Save then pushes the
+   * changes back to SAP at once (POST .../confirm?mode=update, via the Service Layer), and
+   * `onSapUpdated` gets that result (approval / warnings to show).
+   */
+  editOrder?: { orderId: number; orderNumber: string; previousTotal: number; inSap?: boolean; onSapUpdated?: (data: Record<string, unknown>) => void };
 }) {
   const editId = editOrder?.orderId;
   // /admin or /sales — links to the new order stay in the current area.
@@ -786,7 +792,17 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   const brands = [...new Set(lines.map((l) => l.product.brandName || l.product.brandCode || "No brand"))];
   const overStock = priced.filter((x) => x.line.product.availableQty != null && x.line.qty > (x.line.product.availableQty ?? 0));
   const unavailable = lines.filter((l) => l.unavailable);
-  const canCreate = !!detail && !!warehouse && lines.length > 0 && unavailable.length === 0 && lines.every((l) => l.qty > 0) && dupLines.length === 0 && !saving && !repricing;
+  // Order email: one address, or several separated by ";" (spaces around ";" are fine).
+  const emailCheck = cleanOrderEmails(contactEmail);
+  const emailInput = (
+    <>
+      <input style={{ ...field, ...(emailCheck.ok ? {} : { borderColor: "#DC2626" }) }} value={contactEmail} maxLength={200}
+        disabled={!detail} placeholder="a@x.vn; b@y.vn" title={contactEmail || undefined}
+        aria-invalid={!emailCheck.ok} onChange={(e) => setContactEmail(e.target.value)} />
+      {!emailCheck.ok && <div style={{ color: "#DC2626", fontSize: "0.72rem", marginTop: 2 }}>Wrong email format</div>}
+    </>
+  );
+  const canCreate = !!detail && !!warehouse && emailCheck.ok && lines.length > 0 && unavailable.length === 0 && lines.every((l) => l.qty > 0) && dupLines.length === 0 && !saving && !repricing;
 
   const create = async () => {
     if (!detail || !canCreate) return;
@@ -806,6 +822,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
         customer: detail.customer.sap_card_code, warehouse, billTo: billTo || null, shipTo: shipTo || null,
         supervisor: supervisor || null, remark,
         ...(editOrder ? {} : { docDate: soDate }),
+        contactEmail: emailCheck.ok ? emailCheck.value ?? "" : contactEmail,
         lines: lines.map((l) => {
           const x = priceLine(l);
           return {
@@ -821,6 +838,19 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
         });
         const data = await res.json();
         if (!res.ok) { setError({ text: data.error || "Failed to save the order", problems: data.problems }); return; }
+        if (editOrder.inSap) {
+          // Saved in the portal — now push the changes back to the SAP Sales Order.
+          const up = await fetch(`/api/admin/orders/${editOrder.orderId}/confirm?mode=update&warehouseCode=${encodeURIComponent(warehouse)}`, { method: "POST" });
+          const upData = await up.json().catch(() => ({} as Record<string, unknown>));
+          onCreated();
+          if (!up.ok) {
+            setError({ text: `Saved in the portal, but SAP was NOT updated: ${String(upData.error || upData.message || `HTTP ${up.status}`)} — fix it and Save again, or use "Update SAP" on the order.` });
+            return;
+          }
+          editOrder.onSapUpdated?.(upData);
+          onClose();
+          return;
+        }
         onCreated();
         onClose();
         return;
@@ -1036,7 +1066,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                 </div>
                 <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                   <span style={label}>Email (E-invoice)</span>
-                  <input style={readOnlyField} value={contactEmail} readOnly tabIndex={-1} placeholder="—" title={contactEmail || undefined} />
+                  {emailInput}
                 </div>
                 </>)}
               </div>
@@ -1065,8 +1095,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                     <input style={readOnlyField} value={contactPhone} readOnly tabIndex={-1} placeholder="—" title={contactPhone || undefined} />
                   </div>
                   <div style={{ width: 280 }}>
-                    <span style={label}>Email</span>
-                    <input style={readOnlyField} value={contactEmail} readOnly tabIndex={-1} placeholder="—" title={contactEmail || undefined} />
+                    <span style={label}>Email (E-invoice)</span>
+                    {emailInput}
                   </div>
                 </div>
               )}
@@ -1430,7 +1460,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                 <div style={{ display: "flex", gap: "0.5rem" }}>
                   <button style={btn("secondary", saving)} onClick={requestClose} disabled={saving}>Cancel</button>
                   <button style={btn("primary", !canCreate)} onClick={create} disabled={!canCreate}>
-                    {editOrder ? (saving ? "Saving…" : "💾 Save changes") : saving ? "Creating…" : brands.length > 1 ? `Create ${brands.length} orders` : "Create order"}
+                    {editOrder ? (saving ? (editOrder.inSap ? "Saving & updating SAP…" : "Saving…") : editOrder.inSap ? "💾 Save & update SAP" : "💾 Save changes") : saving ? "Creating…" : brands.length > 1 ? `Create ${brands.length} orders` : "Create order"}
                   </button>
                 </div>
               </div>

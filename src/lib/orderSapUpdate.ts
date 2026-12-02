@@ -15,6 +15,15 @@ export function canEditOrders(session: AdminSession): boolean {
   return session.isSuperAdmin || session.kind === "admin" || session.kind === "account";
 }
 
+/**
+ * Edit an order already in SAP (+ Update SAP): Admin, Accountant, System Admin
+ * and Sales — always only until the order is AR Approved (checked separately).
+ * Cancelling an SAP Sales Order stays canEditOrders.
+ */
+export function canEditSapOrders(session: AdminSession): boolean {
+  return canEditOrders(session) || session.kind === "sales";
+}
+
 /** Portal statuses whose order can no longer be edited. */
 export const NON_EDITABLE_STATUSES = ["cancelled", "completed", "rejected", "delivered"];
 

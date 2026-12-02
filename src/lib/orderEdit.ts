@@ -1,4 +1,5 @@
 import { getPool, query, queryOne } from "@/lib/db/connection";
+import { allEmails, cleanOrderEmails } from "@/lib/orderEmail";
 import { getCompanyId } from "@/lib/config";
 import type { AdminSession } from "@/lib/auth/adminSession";
 import type { SessionUser } from "@/lib/auth/session";
@@ -304,7 +305,18 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
     }
   }
   if (input.remark !== undefined) set("remark", String(input.remark ?? "").trim().slice(0, 1000) || null);
-  // Contact phone / email come from the customer master (customers.phone / customers.email) — no edit can change them.
+  // Phone comes from the customer master (customers.phone). Staff may change the order email
+  // (E-invoice, SAP U_InvEmail): one address or several separated by ";"; empty = the customer master's.
+  if (opts.staff && input.contactEmail !== undefined) {
+    const typed = cleanOrderEmails(input.contactEmail);
+    if (!typed.ok) throw new OrderEditError("Wrong email format");
+    let email = typed.value;
+    if (!email && order.sap_card_code) {
+      const c = await queryOne<{ email: string | null }>(`SELECT email FROM customers WHERE company_id = ? AND sap_card_code = ?`, [companyId, order.sap_card_code]);
+      email = allEmails(c?.email) || null;
+    }
+    set("contact_email", email);
+  }
   set("edited_at", new Date());
   // In SAP already → "changes pending" until Update SAP (same flag as the header / quantity edit).
   if (order.sap_doc_entry) set("sap_outdated_at", new Date());

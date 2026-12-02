@@ -6,7 +6,7 @@ import { isOrderInAdminScope } from "@/lib/adminScope";
 import { getOrderWarehouses } from "@/lib/adminOrderCreate";
 import { recalculateLinkedGiftQty } from "@/lib/orderGifts";
 import { recalculateOrderTotals } from "@/lib/orderTotals";
-import { canEditOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget } from "@/lib/orderSapUpdate";
+import { canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget } from "@/lib/orderSapUpdate";
 import { audited, logAuditEvent } from "@/lib/auditLog";
 import { getCustomerForAdmin } from "@/lib/adminOrderCreate";
 import { loadOrderForEdit, fullEditLock, orderBrandOf, staffEditPricer, saveOrderEdit, editNote, OrderEditError, type OrderEditInput } from "@/lib/orderEdit";
@@ -42,8 +42,8 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
   const guard = await requireAdminPermission(request, "orders");
   if (guard.response) return guard.response;
   const session = guard.session;
-  if (!canEditOrders(session)) {
-    return NextResponse.json({ error: "Only Admin, Accountant and System Admin users can edit orders" }, { status: 403 });
+  if (!canEditSapOrders(session)) {
+    return NextResponse.json({ error: "Only Admin, Accountant, System Admin and Sales users can edit orders" }, { status: 403 });
   }
 
   const { id } = await params;
@@ -192,7 +192,7 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
   if (lock) return NextResponse.json({ error: `${lock} — it can't be edited` }, { status: 409 });
   if (order.sap_doc_entry) {
     // In SAP: only staff who can Update SAP, and only while the SAP document is still open (not delivered / invoiced).
-    if (!canEditOrders(session)) return NextResponse.json({ error: "This order is in SAP — only Admin, Accountant and System Admin can edit it" }, { status: 403 });
+    if (!canEditSapOrders(session)) return NextResponse.json({ error: "This order is in SAP — only Admin, Accountant, System Admin and Sales can edit it" }, { status: 403 });
     try {
       await resolveSapOrderTarget(order);
     } catch (e) {

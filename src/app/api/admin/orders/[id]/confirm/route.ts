@@ -18,7 +18,7 @@ import { getAdminWarehouseCodes } from "@/lib/adminWarehouses";
 import { audited, logAuditEvent } from "@/lib/auditLog";
 import { recalculateOrderTotals } from "@/lib/orderTotals";
 import { notifyApprovalNeeded, notifySafely } from "@/lib/staffNotifications";
-import { canEditOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, committedBySalesOrder, type SapOrderTarget } from "@/lib/orderSapUpdate";
+import { canEditOrders, canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, committedBySalesOrder, type SapOrderTarget } from "@/lib/orderSapUpdate";
 import { forgetApprovalChecks } from "@/lib/soApproval/service";
 import { getAllowBackDate, getOrderDocDate } from "@/lib/backDate";
 import { isFocReason, orderLineReasonReady, focLineTotalFor } from "@/lib/orderReasons";
@@ -241,10 +241,10 @@ async function POSTHandler(
   // ?mode=update — "Update SAP": the order is already in SAP and was edited in the
   // portal (Edit order); the same document is rebuilt from the order and PATCHed
   // onto the existing SAP Sales Order / Draft instead of creating a new one.
-  // Admin, Accountant and System Admin only (see canEditOrders).
+  // Admin, Accountant, System Admin and Sales (see canEditSapOrders); AR Approved orders are refused below.
   const isUpdate = new URL(request.url).searchParams.get("mode") === "update";
-  if (isUpdate && !canEditOrders(guard.session)) {
-    return NextResponse.json({ error: "Only Admin, Accountant and System Admin users can update orders in SAP" }, { status: 403 });
+  if (isUpdate && !canEditSapOrders(guard.session)) {
+    return NextResponse.json({ error: "Only Admin, Accountant, System Admin and Sales users can update orders in SAP" }, { status: 403 });
   }
 
   // Who the Sales Order is created / updated as in SAP: an Admin / Sales user
@@ -301,6 +301,10 @@ async function POSTHandler(
   if (isUpdate) {
     if (NON_EDITABLE_STATUSES.includes(order.status)) {
       return NextResponse.json({ error: `A ${order.status} order can't be updated in SAP` }, { status: 409 });
+    }
+    const ar = await queryOne<{ ar_status: string | null }>(`SELECT ar_status FROM orders WHERE company_id = ? AND id = ?`, [companyId, orderId]);
+    if (ar?.ar_status === "approved") {
+      return NextResponse.json({ error: "This order is AR Approved — it can't be updated in SAP" }, { status: 409 });
     }
     try {
       target = await resolveSapOrderTarget(order);

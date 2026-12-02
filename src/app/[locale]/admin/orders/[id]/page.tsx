@@ -523,12 +523,11 @@ export default function AdminOrderDetailPage() {
     return <div style={styles.page}><div style={styles.container}>Loading...</div></div>;
   }
 
-  // Full edit (every staff role, Sales too): before SAP. After Adm Confirmed: Edit order + Update SAP
-  // (header + quantities) for Admin, Accountant and System Admin, while the order is still open.
-  // AR Approved = locked. In SAP already: only staff who can Update SAP (not Sales).
+  // Full edit (every staff role, Sales too) until the order is AR Approved — before SAP, and after
+  // Adm Confirmed with Update SAP while the SAP document is still open. AR Approved = locked.
   const arApproved = order.ar_status === "approved";
-  const canFullEdit = !!me && !arApproved && FULL_EDIT_STATUSES.includes(order.status) && (!isPushedToSap || me.kind !== "sales");
-  const canUpdateSap = !!me && me.kind !== "sales" && !arApproved && !EDIT_LOCKED_STATUSES.includes(order.status);
+  const canFullEdit = !!me && !arApproved && FULL_EDIT_STATUSES.includes(order.status);
+  const canUpdateSap = !!me && !arApproved && !EDIT_LOCKED_STATUSES.includes(order.status);
   /** Cancel an order that is already a SAP Sales Order (cancels it in SAP too) — not Sales (server: canEditOrders). */
   const canCancelSo = !!me && me.kind !== "sales";
   // The older header / quantity edit stays only for an in-SAP order whose status isn't one of the full-edit ones.
@@ -1045,7 +1044,8 @@ export default function AdminOrderDetailPage() {
         <SelfCreateOrderDialog
           locale={params.locale}
           initial={fullEditFrom}
-          editOrder={{ orderId: order.id, orderNumber: order.order_number, previousTotal: Number(order.grand_total) }}
+          editOrder={{ orderId: order.id, orderNumber: order.order_number, previousTotal: Number(order.grand_total),
+            inSap: isPushedToSap, onSapUpdated: (data) => showSapResult(data) }}
           onClose={() => setFullEditFrom(null)}
           onCreated={() => load()}
         />
