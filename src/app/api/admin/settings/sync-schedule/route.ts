@@ -19,6 +19,8 @@ interface SyncScheduleRow {
   so_approval_from_date: string | null;
   /** "SO AR RR back date" — absent until scripts/migrate_back_date.mjs has run. */
   allow_back_date?: number;
+  /** "Allow Selling Expired" — absent until scripts/migrate_allow_selling_expired.mjs has run (= on). */
+  allow_selling_expired?: number;
   /** "FOC customers" — comma-separated SAP customer codes (scripts/migrate_order_line_reason.mjs). */
   foc_customers?: string | null;
   last_run_at: string | null;
@@ -45,7 +47,7 @@ async function PATCHHandler(request: NextRequest) {
   if (guard.response) return guard.response;
 
   const body = await request.json();
-  const { isEnabled, intervalHours, postSoMode, soApprovalRequired, soApprovalFromDate, allowBackDate, focCustomers, groups } = body;
+  const { isEnabled, intervalHours, postSoMode, soApprovalRequired, soApprovalFromDate, allowBackDate, allowSellingExpired, focCustomers, groups } = body;
 
   // Per-group sync schedule: [{ key, isEnabled, intervalHours }]
   if (groups !== undefined) {
@@ -112,6 +114,14 @@ async function PATCHHandler(request: NextRequest) {
       await query(`UPDATE sync_schedule_settings SET allow_back_date = ? WHERE company_id = ?`, [allowBackDate, companyId]);
     } catch {
       return NextResponse.json({ error: "\"SO AR RR back date\" needs a database update first: node scripts/migrate_back_date.mjs --apply" }, { status: 409 });
+    }
+  }
+  // "Allow Selling Expired": on = items with an expired batch are pushed with U_ReqSLFrom = -100.
+  if (typeof allowSellingExpired === "boolean") {
+    try {
+      await query(`UPDATE sync_schedule_settings SET allow_selling_expired = ? WHERE company_id = ?`, [allowSellingExpired, companyId]);
+    } catch {
+      return NextResponse.json({ error: "\"Allow Selling Expired\" needs a database update first: node scripts/migrate_allow_selling_expired.mjs --apply" }, { status: 409 });
     }
   }
   // "FOC customers": SAP customer codes, comma-separated — each must be a synced SAP customer.

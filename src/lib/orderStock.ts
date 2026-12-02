@@ -1,4 +1,5 @@
 import { query, queryOne } from "@/lib/db/connection";
+import { isExpiredShelfLife } from "@/lib/sellExpired";
 import { getCompanyId } from "@/lib/config";
 import { getSapClient } from "@/lib/sap-b1/client";
 import { computeBatchShelfLifePct } from "@/lib/sap-b1/sync";
@@ -49,6 +50,11 @@ export interface LiveItemAvailability {
   batches: BatchShelfLife[];
 }
 
+export interface LiveAvailabilityOptions {
+  /** Settings → Allow Selling Expired (getAllowSellingExpired): expired batches count as available. */
+  allowExpired?: boolean;
+}
+
 export interface BatchShelfLife {
   batchNo: string | null;
   qty: number;
@@ -71,7 +77,8 @@ export interface BatchShelfLife {
  */
 export async function getLiveAvailabilityForOrder(
   orderId: number,
-  warehouseCode: string
+  warehouseCode: string,
+  opts: LiveAvailabilityOptions = {}
 ): Promise<LiveItemAvailability[]> {
   const companyId = getCompanyId();
   const customer = await queryOne<OrderCustomer>(
@@ -90,7 +97,7 @@ export async function getLiveAvailabilityForOrder(
     `SELECT DISTINCT sap_item_code FROM order_lines WHERE company_id = ? AND order_id = ?`,
     [companyId, orderId]
   );
-  return getLiveAvailability(lineItemCodes.map((r) => r.sap_item_code), warehouseCode, customer, orderId);
+  return getLiveAvailability(lineItemCodes.map((r) => r.sap_item_code), warehouseCode, customer, orderId, opts);
 }
 
 /**
@@ -102,7 +109,8 @@ export async function getLiveAvailability(
   itemCodesIn: string[],
   warehouseCode: string,
   customer: OrderCustomer,
-  sqlKey: string | number
+  sqlKey: string | number,
+  opts: LiveAvailabilityOptions = {}
 ): Promise<LiveItemAvailability[]> {
   const companyId = getCompanyId();
   const itemCodes = [...new Set(itemCodesIn.filter(Boolean))];
@@ -159,7 +167,9 @@ export async function getLiveAvailability(
       .filter((b) => b.item_code === sapItemCode)
       .map((b) => {
         const pct = computeBatchShelfLifePct(b.mnf_date, b.exp_date);
-        const meets = pct === null || !applicableRules.some(
+        // Settings → Allow Selling Expired: an expired batch (0 %) is sold too — the line is
+        // pushed with U_ReqSLFrom = -100, so SAP counts it whatever the customer's rule says.
+        const meets = pct === null || (!!opts.allowExpired && isExpiredShelfLife(pct)) || !applicableRules.some(
           (r) => (r.shelf_life_from !== null && pct < r.shelf_life_from) || (r.shelf_life_to !== null && pct > r.shelf_life_to)
         );
         return { batchNo: b.batch_no ?? null, qty: Number(b.qty), mnfDate: b.mnf_date, expDate: b.exp_date, shelfLifePct: pct, meetsRequirement: meets };

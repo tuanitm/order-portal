@@ -69,6 +69,7 @@ export default function SettingsPage() {
   const [soApprovalRequired, setSoApprovalRequired] = useState(false);
   const [soApprovalFromDate, setSoApprovalFromDate] = useState("");
   const [allowBackDate, setAllowBackDate] = useState(false);
+  const [allowSellingExpired, setAllowSellingExpired] = useState(true);
   // "FOC customers": SAP customer codes, comma-separated.
   const [focCustomers, setFocCustomers] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -187,6 +188,8 @@ export default function SettingsPage() {
       setSoApprovalRequired(!!data.schedule.so_approval_required);
       setSoApprovalFromDate(data.schedule.so_approval_from_date || "");
       setAllowBackDate(!!data.schedule.allow_back_date);
+      // Not there before the migration = on (the default).
+      setAllowSellingExpired(data.schedule.allow_selling_expired == null ? true : !!data.schedule.allow_selling_expired);
       setFocCustomers(data.schedule.foc_customers || "");
     }
     if (Array.isArray(data.groups)) setGroups(data.groups);
@@ -205,7 +208,7 @@ export default function SettingsPage() {
       const res = await fetch("/api/admin/settings/sync-schedule", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isEnabled, intervalHours, postSoMode, soApprovalFromDate: soApprovalFromDate || null, allowBackDate, focCustomers }),
+        body: JSON.stringify({ isEnabled, intervalHours, postSoMode, soApprovalFromDate: soApprovalFromDate || null, allowBackDate, allowSellingExpired, focCustomers }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save");
@@ -370,6 +373,17 @@ export default function SettingsPage() {
                     <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>
                       Allow a date before today on Sales Orders (create order — Admin and Sales portal), AR Invoices and Return Requests.
                       Unchecked (default): only today or a later date can be chosen. Saved with the settings below.
+                    </span>
+                  </span>
+                </label>
+                <label style={{ display: "flex", alignItems: "flex-start", gap: "0.625rem", marginTop: "0.875rem", cursor: "pointer" }}>
+                  <input type="checkbox" checked={allowSellingExpired} onChange={(e) => setAllowSellingExpired(e.target.checked)} style={{ marginTop: 2 }} />
+                  <span>
+                    <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--text-primary, #0F172A)" }}>Allow Selling Expired</span>
+                    <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>
+                      Checked (default): an item whose batch in the order&apos;s warehouse is expired (remaining shelf life 0%) can still be sold —
+                      the SAP Sales Order line is pushed with Req. Shelf Life From = -100, as entered in SAP. Unchecked: SAP refuses such lines
+                      (&quot;Insufficient stock at lines&quot;). Saved with the settings below.
                     </span>
                   </span>
                 </label>

@@ -12,6 +12,7 @@ import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { getSapClient } from "@/lib/sap-b1/client";
 import { recordOrderStatus, notifyCustomerOfStatusChange } from "@/lib/orderHistory";
 import { getLiveAvailabilityForOrder } from "@/lib/orderStock";
+import { getAllowSellingExpired, isExpiredShelfLife, EXPIRED_SHELF_LIFE_FROM } from "@/lib/sellExpired";
 import { getBasePriceListNum } from "@/lib/sap-b1/sync";
 import { isOrderInAdminScope } from "@/lib/adminScope";
 import { getAdminWarehouseCodes } from "@/lib/adminWarehouses";
@@ -579,7 +580,8 @@ async function POSTHandler(
   // it's confirmed to actually meet it).
   let requiredShelfLifeByItem: Map<string, { from: number | null; to: number | null }>;
   try {
-    const availability = await getLiveAvailabilityForOrder(orderId, warehouseCode);
+    const allowExpired = await getAllowSellingExpired();
+    const availability = await getLiveAvailabilityForOrder(orderId, warehouseCode, { allowExpired });
     availabilityByItem = new Map(availability.map((a) => [a.sapItemCode, a.availableQty]));
     // Updating a Sales Order: its own open lines are part of "committed" — add them back.
     if (target?.kind === "order") {
@@ -587,8 +589,13 @@ async function POSTHandler(
         availabilityByItem.set(item, (availabilityByItem.get(item) ?? 0) + q);
       }
     }
+    // Settings → Allow Selling Expired: an item with an expired batch here (remaining shelf life 0 %)
+    // goes with U_ReqSLFrom = -100 (as SAP users enter it, e.g. SO 11976) — else SAP refuses it (181001701).
     requiredShelfLifeByItem = new Map(
-      availability.map((a) => [a.sapItemCode, { from: a.requiredShelfLifeFrom, to: a.requiredShelfLifeTo }])
+      availability.map((a) => [a.sapItemCode, {
+        from: allowExpired && isExpiredShelfLife(a.shelfLifePct) ? EXPIRED_SHELF_LIFE_FROM : a.requiredShelfLifeFrom,
+        to: a.requiredShelfLifeTo,
+      }])
     );
   } catch (error) {
     console.error("[Admin] Pre-confirm live availability check failed:", error);
