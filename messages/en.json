@@ -190,7 +190,9 @@
     "updateQty": "Update",
     "itemCount": "{count} items",
     "freeGift": "Free gift: <b>{qty}</b> {item}",
-    "freeGiftSame": "Free gift: <b>{qty}</b> (same item)"
+    "freeGiftSame": "Free gift: <b>{qty}</b> (same item)",
+    "restoreRemoved": "{count, plural, one {# item is} other {# items are}} no longer available to you and were removed from your cart:",
+    "restoreChanged": "The promotion ended for {count, plural, one {# item} other {# items}} — now at today's price / promotion:"
   },
   "checkout": {
     "title": "Place Order",

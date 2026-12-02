@@ -190,7 +190,9 @@
     "updateQty": "Cập nhật",
     "itemCount": "{count} sản phẩm",
     "freeGift": "Tặng kèm <b>{qty}</b> {item}",
-    "freeGiftSame": "Tặng kèm <b>{qty}</b> cùng loại"
+    "freeGiftSame": "Tặng kèm <b>{qty}</b> cùng loại",
+    "restoreRemoved": "{count} sản phẩm không còn bán cho bạn nên đã được xóa khỏi giỏ hàng:",
+    "restoreChanged": "{count} sản phẩm đã hết chương trình khuyến mãi — giá / khuyến mãi được cập nhật theo hôm nay:"
   },
   "checkout": {
     "title": "Đặt hàng",

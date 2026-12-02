@@ -54,6 +54,8 @@ export default function CartSidebar() {
     removeItem,
     updateQuantity,
     toastMessage,
+    restoreNotice,
+    dismissRestoreNotice,
   } = useCart();
 
   return (
@@ -98,6 +100,26 @@ export default function CartSidebar() {
             </svg>
           </button>
         </div>
+
+        {/* What changed since the cart was saved (re-priced from today's prices on load). */}
+        {restoreNotice && (
+          <div role="status" style={{ margin: "0.5rem 1rem 0", padding: "0.6rem 0.75rem", borderRadius: 8, background: "#FFFBEB", border: "1px solid #FCD34D", color: "#92400E", fontSize: "0.8rem", position: "relative" }}>
+            <button type="button" onClick={dismissRestoreNotice} aria-label={t("common.close")}
+              style={{ position: "absolute", top: 4, right: 6, border: 0, background: "none", cursor: "pointer", color: "#92400E" }}>✕</button>
+            {restoreNotice.removed.length > 0 && (
+              <div style={{ marginBottom: restoreNotice.changed.length ? 6 : 0, paddingRight: 16 }}>
+                <b>{t("cart.restoreRemoved", { count: restoreNotice.removed.length })}</b>
+                <div>{restoreNotice.removed.join("; ")}</div>
+              </div>
+            )}
+            {restoreNotice.changed.length > 0 && (
+              <div style={{ paddingRight: 16 }}>
+                <b>{t("cart.restoreChanged", { count: restoreNotice.changed.length })}</b>
+                <div>{restoreNotice.changed.join("; ")}</div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Items */}
         <div className="cart-sidebar__items">

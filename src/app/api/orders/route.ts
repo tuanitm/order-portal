@@ -97,6 +97,10 @@ async function POSTHandler(request: NextRequest) {
       lines
     );
 
+    // Checked out → the saved cart is empty (the storefront clears it too; this covers a failed save).
+    await query(`UPDATE customer_carts SET items = '[]', item_count = 0 WHERE company_id = ? AND user_id = ?`, [companyId, user.id])
+      .catch(() => undefined); // before scripts/migrate_customer_carts.mjs there's no saved cart
+
     await logAuditEvent({
       actorType: "customer", actorId: user.id, actorLabel: user.email || user.fullName,
       action: "order_place", entityType: "order", entityId: createdOrders[0]?.orderId ?? null,

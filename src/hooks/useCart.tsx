@@ -5,10 +5,14 @@ import {
   useContext,
   useReducer,
   useCallback,
+  useEffect,
   useRef,
   useState,
   ReactNode,
 } from "react";
+import { useLocale } from "next-intl";
+import { restoreCartItems } from "@/lib/cartRestore";
+import type { ProductWithPricing } from "@/types/product";
 
 /** A same-item gift granted on top of a line's chosen free item (promotion "case c"). */
 export interface ExtraGift { code: string | null; name: string | null; buyQty: number; giveQty: number }
@@ -115,6 +119,7 @@ type CartAction =
   | { type: "REMOVE_ITEM"; payload: string }
   | { type: "UPDATE_QUANTITY"; payload: { lineKey: string; quantity: number } }
   | { type: "CLEAR_CART" }
+  | { type: "SET_ITEMS"; payload: CartItem[] }
   | { type: "TOGGLE_CART" }
   | { type: "OPEN_CART" }
   | { type: "CLOSE_CART" };
@@ -165,6 +170,8 @@ function cartReducer(state: CartState, action: CartAction): CartState {
     }
     case "CLEAR_CART":
       return { ...state, items: [] };
+    case "SET_ITEMS":
+      return { ...state, items: action.payload };
     case "TOGGLE_CART":
       return { ...state, isOpen: !state.isOpen };
     case "OPEN_CART":
@@ -196,6 +203,9 @@ interface CartContextType {
   /** Small "Added to cart"-style confirmation — see CartSidebar, which renders it. Auto-dismisses after ~2s. */
   toastMessage: string | null;
   showToast: (message: string) => void;
+  /** What changed when the saved cart was loaded (items no longer available / promotion ended) — shown in the cart. */
+  restoreNotice: { removed: string[]; changed: string[] } | null;
+  dismissRestoreNotice: () => void;
 }
 
 const CartContext = createContext<CartContextType | null>(null);
@@ -247,6 +257,85 @@ export function CartProvider({ children }: { children: ReactNode }) {
     toastTimeoutRef.current = setTimeout(() => setToastMessage(null), 2000);
   }, []);
 
+  // ── Saved cart (GET / PUT /api/cart, one per customer login) ──────────
+  // The cart is kept on the server until the customer removes the lines or
+  // checks them out: loaded (and re-priced from today's prices) when the
+  // storefront opens, saved a moment after every change, and re-loaded when
+  // the tab comes back into view (another tab / device may have changed it).
+  const locale = useLocale();
+  const [restoreNotice, setRestoreNotice] = useState<{ removed: string[]; changed: string[] } | null>(null);
+  const dismissRestoreNotice = useCallback(() => setRestoreNotice(null), []);
+  /** false until the saved cart has been loaded — nothing is saved before that (it would overwrite it). */
+  const loadedRef = useRef(false);
+  /** JSON of what the server has — skips saving an unchanged cart. */
+  const savedJsonRef = useRef("[]");
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const itemsRef = useRef(state.items);
+  itemsRef.current = state.items;
+
+  const saveNow = useCallback((keepalive = false) => {
+    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    if (!loadedRef.current) return;
+    const json = JSON.stringify(itemsRef.current);
+    if (json === savedJsonRef.current) return;
+    savedJsonRef.current = json;
+    fetch("/api/cart", { method: "PUT", headers: { "Content-Type": "application/json" }, body: `{"items":${json}}`, keepalive })
+      .then((res) => { if (!res.ok) savedJsonRef.current = ""; })
+      .catch(() => { savedJsonRef.current = ""; }); // try again with the next change
+  }, []);
+
+  const loadSaved = useCallback(async () => {
+    try {
+      const res = await fetch("/api/cart", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { items?: CartItem[] };
+      const saved = Array.isArray(data.items) ? data.items : [];
+      if (!saved.length) {
+        savedJsonRef.current = "[]";
+        // Nothing saved yet (first visit after this feature): keep whatever is in the cart.
+        if (itemsRef.current.length && !loadedRef.current) savedJsonRef.current = "";
+        else dispatch({ type: "SET_ITEMS", payload: [] });
+        return;
+      }
+      // Today's prices / promotions for the saved items.
+      const codes = [...new Set(saved.map((s) => String(s.sapItemCode ?? "").trim()).filter(Boolean))];
+      const pr = await fetch("/api/products/batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes }) });
+      if (!pr.ok) return; // keep the cart as it is; try again next time
+      const priced = (await pr.json()) as { items: ProductWithPricing[] };
+      const result = restoreCartItems(saved, priced.items ?? [], locale);
+      dispatch({ type: "SET_ITEMS", payload: result.items });
+      // Saved again only if re-pricing changed something.
+      savedJsonRef.current = JSON.stringify(saved);
+      if (result.removed.length || result.changed.length) setRestoreNotice({ removed: result.removed, changed: result.changed });
+    } catch {
+      /* offline / server error — the cart works as before, unsaved */
+    } finally {
+      loadedRef.current = true;
+    }
+  }, [locale]);
+
+  useEffect(() => { loadSaved(); }, [loadSaved]);
+
+  // Save a moment after each change (several quick +/- clicks → one save).
+  useEffect(() => {
+    if (!loadedRef.current) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => saveNow(), 600);
+  }, [state.items, saveNow]);
+
+  useEffect(() => {
+    // Leaving / hiding the page: save right away (keepalive survives the page closing).
+    const onHide = () => saveNow(true);
+    // Back into view: pick up changes made in another tab or on another device.
+    const onVisible = () => {
+      if (document.visibilityState === "hidden") { saveNow(true); return; }
+      if (loadedRef.current && !saveTimerRef.current) loadSaved();
+    };
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { window.removeEventListener("pagehide", onHide); document.removeEventListener("visibilitychange", onVisible); };
+  }, [saveNow, loadSaved]);
+
   return (
     <CartContext.Provider
       value={{
@@ -265,6 +354,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
         closeCart,
         toastMessage,
         showToast,
+        restoreNotice,
+        dismissRestoreNotice,
       }}
     >
       {children}
