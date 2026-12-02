@@ -381,9 +381,10 @@ export default function SettingsPage() {
                   <span>
                     <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--text-primary, #0F172A)" }}>Allow Selling Expired</span>
                     <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>
-                      Checked (default): an item whose batch in the order&apos;s warehouse is expired (remaining shelf life 0%) can still be sold —
-                      the SAP Sales Order line is pushed with Req. Shelf Life From = -100, as entered in SAP. Unchecked: SAP refuses such lines
-                      (&quot;Insufficient stock at lines&quot;). Saved with the settings below.
+                      Checked (default): for customers WITHOUT a Customer Required Shelf-life rule (default range 0%–100%), an item whose batch
+                      in the order&apos;s warehouse is expired (remaining shelf life 0%) can still be sold — the SAP Sales Order line is pushed with
+                      Req. Shelf Life From = -100, as entered in SAP. Customers with a rule (e.g. 70%–100%) always keep their range — this setting
+                      doesn&apos;t apply to them. Unchecked: SAP refuses such lines (&quot;Insufficient stock at lines&quot;). Saved with the settings below.
                     </span>
                   </span>
                 </label>

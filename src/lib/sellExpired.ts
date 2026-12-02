@@ -4,10 +4,12 @@ import { getCompanyId } from "@/lib/config";
 /**
  * Settings → "Allow Selling Expired" (sync_schedule_settings.allow_selling_expired,
  * default ON — scripts/migrate_allow_selling_expired.mjs). Some expired items
- * may still be sold. When ON, a Sales Order line whose item has an expired
- * batch (remaining shelf life 0 %) in the warehouse is pushed with
- * U_ReqSLFrom = -100, as SAP users enter it (e.g. SO 11976 / SOO261123035,
+ * may still be sold. When ON, and ONLY for a customer with no Customer Required
+ * Shelf-life rule for the item (default range 0–100 %), a Sales Order line whose
+ * item has an expired batch (remaining shelf life 0 %) in the warehouse is pushed
+ * with U_ReqSLFrom = -100, as SAP users enter it (e.g. SO 11976 / SOO261123035,
  * A1500009). Otherwise SAP's stock check refuses it ("(181001701) Insufficient stock at lines").
+ * A customer with a rule (e.g. 70–100 %) keeps that range — the setting doesn't apply.
  *
  * Before the migration has run the column doesn't exist — treated as ON (the default).
  */

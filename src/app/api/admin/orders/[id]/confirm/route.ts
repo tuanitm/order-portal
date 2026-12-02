@@ -581,7 +581,7 @@ async function POSTHandler(
   let requiredShelfLifeByItem: Map<string, { from: number | null; to: number | null }>;
   try {
     const allowExpired = await getAllowSellingExpired();
-    const availability = await getLiveAvailabilityForOrder(orderId, warehouseCode, { allowExpired });
+    const availability = await getLiveAvailabilityForOrder(orderId, warehouseCode);
     availabilityByItem = new Map(availability.map((a) => [a.sapItemCode, a.availableQty]));
     // Updating a Sales Order: its own open lines are part of "committed" — add them back.
     if (target?.kind === "order") {
@@ -589,13 +589,16 @@ async function POSTHandler(
         availabilityByItem.set(item, (availabilityByItem.get(item) ?? 0) + q);
       }
     }
-    // Settings → Allow Selling Expired: an item with an expired batch here (remaining shelf life 0 %)
-    // goes with U_ReqSLFrom = -100 (as SAP users enter it, e.g. SO 11976) — else SAP refuses it (181001701).
+    // Settings → Allow Selling Expired — ONLY for a (customer, item) with no Customer Required
+    // Shelf-life rule (default range 0–100 %): an item with an expired batch here (remaining shelf
+    // life 0 %) goes with U_ReqSLFrom = -100, as SAP users enter it (e.g. SO 11976) — else SAP
+    // refuses it (181001701). A customer with a rule (e.g. 70–100 %) keeps that range: never expired stock.
     requiredShelfLifeByItem = new Map(
-      availability.map((a) => [a.sapItemCode, {
-        from: allowExpired && isExpiredShelfLife(a.shelfLifePct) ? EXPIRED_SHELF_LIFE_FROM : a.requiredShelfLifeFrom,
-        to: a.requiredShelfLifeTo,
-      }])
+      availability.map((a) => {
+        const hasRule = a.requiredShelfLifeFrom !== null || a.requiredShelfLifeTo !== null;
+        const sellExpired = allowExpired && !hasRule && isExpiredShelfLife(a.shelfLifePct);
+        return [a.sapItemCode, { from: sellExpired ? EXPIRED_SHELF_LIFE_FROM : a.requiredShelfLifeFrom, to: a.requiredShelfLifeTo }];
+      })
     );
   } catch (error) {
     console.error("[Admin] Pre-confirm live availability check failed:", error);

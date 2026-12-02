@@ -3,7 +3,6 @@ import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { getLiveAvailabilityForOrder } from "@/lib/orderStock";
-import { getAllowSellingExpired } from "@/lib/sellExpired";
 import { isOrderInAdminScope } from "@/lib/adminScope";
 import { getAdminWarehouseCodes } from "@/lib/adminWarehouses";
 
@@ -57,7 +56,7 @@ export async function GET(
 
   let items;
   try {
-    items = await getLiveAvailabilityForOrder(orderId, warehouseCode, { allowExpired: await getAllowSellingExpired() });
+    items = await getLiveAvailabilityForOrder(orderId, warehouseCode);
   } catch (error) {
     console.error("[Admin] Live stock check failed:", error);
     return NextResponse.json(
