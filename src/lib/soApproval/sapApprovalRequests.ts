@@ -213,6 +213,8 @@ export async function searchSoApprovals(f: SoApprovalFilters): Promise<SoApprova
   const where: string[] = [
     `W."ObjType" = '17'`,
     `W."WddCode" = (SELECT MAX(X."WddCode") FROM ${s}."OWDD" X WHERE X."ObjType" = '17' AND X."DocEntry" = W."DocEntry")`,
+    // A cancelled Sales Order has nothing left to approve (SAP leaves its request open).
+    `O."CANCELED" = 'N'`,
   ];
   if (f.status === "pending") where.push(`W."Status" = 'W'`);
   else if (f.status === "approved") where.push(`W."Status" IN ('Y','P','A')`);
@@ -382,7 +384,7 @@ export async function searchSoHeaders(docEntries: number[], f: Omit<SoApprovalFi
   if (f.groupCodes && f.groupCodes.size === 0) return [];
   if (f.brandCodes && f.brandCodes.size === 0) return [];
   const s = `"${getHanaSchema()}"`;
-  const where: string[] = [`O."DocEntry" IN (${ids.join(",")})`];
+  const where: string[] = [`O."DocEntry" IN (${ids.join(",")})`, `O."CANCELED" = 'N'`]; // cancelled SOs: nothing to approve
   const from = [isoDate(f.fromDate), isoDate(f.dateFrom)].filter(Boolean).sort().pop();
   if (from) where.push(`O."DocDate" >= TO_DATE(${lit(from)})`);
   if (isoDate(f.dateTo)) where.push(`O."DocDate" <= TO_DATE(${lit(f.dateTo!)})`);

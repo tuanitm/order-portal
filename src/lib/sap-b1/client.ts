@@ -1280,7 +1280,7 @@ export class SapB1Client {
         const filter = encodeURIComponent(`U_RelDocs eq ${toODataLiteral(orderNumber)}`);
         const listResult = await this.request<{ value: Row[] }>(
           'GET',
-          `/Orders?$filter=${filter}&$select=DocEntry,DocNum,U_DocNo,DocStatus,Cancelled&$orderby=DocEntry desc&$top=20`
+          `/Orders?$filter=${filter}&$select=DocEntry,DocNum,U_DocNo,Cancelled&$orderby=DocEntry desc&$top=20`
         );
         const rows = listResult?.value ?? [];
         if (rows.length) {
