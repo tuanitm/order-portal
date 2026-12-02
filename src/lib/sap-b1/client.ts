@@ -1257,7 +1257,8 @@ export class SapB1Client {
    * approved in SAP and becomes a real Sales Order.
    *
    * Strategy (Draft DocEntry ≠ Sales Order DocEntry in SAP B1):
-   *   1. Filter /Orders by U_RelDocs eq '<portalOrderNumber>' — unique per order.
+   *   1. Filter /Orders by U_RelDocs eq '<portalOrderNumber>' — prefers the SO whose DocEntry
+   *      the push saved (a retried -2028 push can leave several SOs with the same U_RelDocs).
    *   2. Fallback: /Orders(docEntry) for legacy orders before U_RelDocs was added.
    */
   async getSalesOrderStatus(
@@ -1279,11 +1280,21 @@ export class SapB1Client {
         const filter = encodeURIComponent(`U_RelDocs eq ${toODataLiteral(orderNumber)}`);
         const listResult = await this.request<{ value: Row[] }>(
           'GET',
-          `/Orders?$filter=${filter}&$top=1`
+          `/Orders?$filter=${filter}&$select=DocEntry,DocNum,U_DocNo,DocStatus,Cancelled&$orderby=DocEntry desc&$top=20`
         );
-        if (listResult?.value?.length) {
-          console.log(`[SAP] Found SO for ${orderNumber} via U_RelDocs (DocEntry=${listResult.value[0].DocEntry})`);
-          return listResult.value[0];
+        const rows = listResult?.value ?? [];
+        if (rows.length) {
+          // Several SOs can carry the same U_RelDocs when a push hit -2028 and
+          // was retried (each retry created another SO). The order's own SO is
+          // the one whose DocEntry the push saved; else the newest not cancelled.
+          const pick = rows.find((r) => r.DocEntry === docEntry)
+            ?? rows.find((r) => r.Cancelled !== 'tYES')
+            ?? rows[0];
+          if (rows.length > 1) {
+            console.warn(`[SAP] ${rows.length} SOs share U_RelDocs='${orderNumber}' (DocEntry ${rows.map((r) => r.DocEntry).join(', ')}) — using ${pick.DocEntry}`);
+          }
+          console.log(`[SAP] Found SO for ${orderNumber} via U_RelDocs (DocEntry=${pick.DocEntry})`);
+          return pick;
         }
         console.log(`[SAP] No SO found by U_RelDocs='${orderNumber}' yet`);
       } catch (error) {
