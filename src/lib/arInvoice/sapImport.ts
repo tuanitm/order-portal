@@ -1,3 +1,5 @@
+import { setRefNo } from "@/lib/refNo";
+import { setArInvNotes } from "@/lib/arInvoice/invNotes";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { getSapClient } from "@/lib/sap-b1/client";
@@ -176,6 +178,8 @@ async function importOne(wddCode: number, owner: string | null): Promise<number 
     ]
   );
   const id = (ins as unknown as { insertId: number }).insertId;
+  await setArInvNotes(id, cut(d.U_InvNotes, 100)).catch(() => undefined);
+  await setRefNo("ar_documents", id, cut(d.U_NumAtCard, 50)).catch(() => undefined);
   let n = 0;
   for (const l of lines) {
     const rbt = num(l.U_RBTRef) > 0 ? num(l.U_RBTRef) : null;

@@ -86,7 +86,7 @@ function MessageNotificationBell({ locale, pathname }: { locale: string; pathnam
   }, [pathname]);
 
   return (
-    <div style={{ position: "fixed", top: "1rem", right: "1.5rem", zIndex: 200 }}>
+    <div className="staff-bell staff-bell--msg" style={{ position: "fixed", top: "1rem", right: "1.5rem", zIndex: 200 }}>
       <button
         onClick={() => setShowPanel((v) => !v)}
         aria-label="Order message notifications"
@@ -115,7 +115,7 @@ function MessageNotificationBell({ locale, pathname }: { locale: string; pathnam
       {showPanel && (
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 190 }} onClick={() => setShowPanel(false)} />
-          <div style={{
+          <div className="staff-bell__panel" style={{
             position: "absolute", right: 0, top: "calc(100% + 0.5rem)",
             background: "var(--bg-primary, #fff)", borderRadius: "var(--radius-lg, 8px)",
             boxShadow: "0 10px 40px rgba(0,0,0,0.12)", border: "1px solid var(--color-gray-200, #E2E8F0)",
@@ -320,7 +320,16 @@ export function StaffShell({ children, area }: { children: React.ReactNode; area
   const base = `/${locale}/${area}`;
   const [session, setSession] = useState<AdminSessionInfo | null>(null);
   const [isChecking, setIsChecking] = useState(true);
+  // Phones (≤ 768 px, see .staff-* in globals.css): the sidebar is a slide-in drawer opened from the top bar.
+  const [menuOpen, setMenuOpen] = useState(false);
   const appName = useAppName(true, session?.fullName);
+  useEffect(() => { setMenuOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
 
   const checkAuth = useCallback(async () => {
     try {
@@ -406,24 +415,44 @@ export function StaffShell({ children, area }: { children: React.ReactNode; area
 
   const canSeeOrders = session.isSuperAdmin || session.permissions.includes("orders");
 
+  // Mobile top bar title: the menu entry of the current page (longest matching href wins).
+  const activeItem = visibleGroups
+    .flatMap((g) => g.items.map((item) => ({ item, group: g })))
+    .filter(({ item }) => {
+      const href = item.href ? `${base}/${item.href}` : base;
+      return item.href === "" ? pathname === base : pathname.startsWith(href);
+    })
+    .sort((a, b) => b.item.href.length - a.item.href.length)[0];
+  const pageTitle = activeItem ? (activeItem.group.items.length === 1 ? activeItem.group.label : activeItem.item.label) : appName;
+
   return (
     <AdminSessionContext.Provider value={session}>
     <StaffBaseContext.Provider value={base}>
-      <div style={{ display: "flex", minHeight: "100vh", background: "var(--bg-secondary, #F8FAFC)" }}>
+      <div className="staff-shell" style={{ display: "flex", minHeight: "100vh", background: "var(--bg-secondary, #F8FAFC)" }}>
         <NewBadgeStyles />
         {canSeeOrders && <MessageNotificationBell locale={locale} pathname={pathname} />}
         {/* SO Approval notifications — every staff role (left of the customer-message bell when it's shown). */}
         <StaffInboxBell locale={locale} pathname={pathname} right={canSeeOrders ? "4.5rem" : "1.5rem"} />
 
-        {/* Sidebar */}
-        <aside style={{
+        {/* Phones only (CSS): top bar with the menu button and the page title — the bells sit on its right. */}
+        <header className="staff-topbar">
+          <button type="button" className="staff-topbar__menu" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+          </button>
+          <span className="staff-topbar__title">{pageTitle}</span>
+        </header>
+        {menuOpen && <div className="staff-backdrop" onClick={() => setMenuOpen(false)} />}
+
+        {/* Sidebar — a slide-in drawer on phones */}
+        <aside className={`staff-sidebar${menuOpen ? " is-open" : ""}`} onClick={(e) => { if ((e.target as HTMLElement).closest("a")) setMenuOpen(false); }} style={{
           width: "240px", flexShrink: 0, background: "var(--bg-primary, #fff)",
           borderRight: "1px solid var(--color-gray-200, #E2E8F0)",
           padding: "1.25rem 0.625rem", display: "flex", flexDirection: "column",
           overflowY: "auto",
         }}>
-          <div style={{ padding: "0 0.75rem 1.25rem", fontWeight: 800, fontSize: "1rem", color: "var(--text-primary, #0F172A)" }}>
-            {appName}
+          <div style={{ padding: "0 0.75rem 1.25rem", fontWeight: 800, fontSize: "1rem", color: "var(--text-primary, #0F172A)", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "0.5rem" }}>
+            <span>{appName}</span>
+            <button type="button" className="staff-sidebar__close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>✕</button>
           </div>
           <nav style={{ display: "flex", flexDirection: "column", gap: "0.125rem", flex: 1 }}>
             {visibleGroups.map((group) => {
@@ -490,7 +519,7 @@ export function StaffShell({ children, area }: { children: React.ReactNode; area
         </aside>
 
         {/* Content */}
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="staff-main" style={{ flex: 1, minWidth: 0 }}>
           {children}
         </div>
       </div>

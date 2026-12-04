@@ -41,7 +41,7 @@
     "customerGroup": "'GT','MT','OT'",
     "itemGroup": "'D1','L1','A1','A2'",
     "priceList": "'S01. IMV Price List','S02. GT Price List','S03. MT Price List'",
-    "wareHouse": "'1001','1002','1003','1006','1010','1011','1013','1032'"
+    "wareHouse": "'1001','1002','1003','1006','1010','1011','1013','1032','2103'"
   },
   "webPush": {
     "publicKey": "BLxvlXnBxaUSId_mRFplDyrko83KutQENb5xpBd-SwHqf3aA_KdGXk1Pz2en1gVK6H2Td8HWyphCgegGfznvgZE",

@@ -1,3 +1,5 @@
+import { cleanRefNo, refNoReady, REF_NO_MIGRATION_HINT } from "@/lib/refNo";
+import { cleanInvRemark, invRemarkReady, INV_REMARK_MIGRATION_HINT } from "@/lib/orderInvRemark";
 import { getPool, query, queryOne } from "@/lib/db/connection";
 import { allEmails, cleanOrderEmails } from "@/lib/orderEmail";
 import { getCompanyId } from "@/lib/config";
@@ -163,6 +165,10 @@ export interface OrderEditInput {
   billTo?: string | null;
   shipTo?: string | null;
   remark?: string | null;
+  /** Staff only: "Invoice notes" → orders.inv_remark → SAP U_InvNotes (undefined = unchanged). */
+  invRemark?: string | null;
+  /** Staff only: "Reference" → orders.ref_no → SAP U_NumAtCard (undefined = unchanged). */
+  refNo?: string | null;
   /** Staff only (ignored for a customer's own edit). */
   contactPhone?: string | null;
   /** Staff only (ignored for a customer's own edit). */
@@ -305,6 +311,16 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
     }
   }
   if (input.remark !== undefined) set("remark", String(input.remark ?? "").trim().slice(0, 1000) || null);
+  if (opts.staff && input.invRemark !== undefined) {
+    const inv = cleanInvRemark(input.invRemark);
+    if (await invRemarkReady()) set("inv_remark", inv);
+    else if (inv) throw new OrderEditError(INV_REMARK_MIGRATION_HINT);
+  }
+  if (opts.staff && input.refNo !== undefined) {
+    const ref = cleanRefNo(input.refNo);
+    if (await refNoReady("orders")) set("ref_no", ref);
+    else if (ref) throw new OrderEditError(REF_NO_MIGRATION_HINT);
+  }
   // Phone comes from the customer master (customers.phone). Staff may change the order email
   // (E-invoice, SAP U_InvEmail): one address or several separated by ";"; empty = the customer master's.
   if (opts.staff && input.contactEmail !== undefined) {

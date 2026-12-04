@@ -22,6 +22,8 @@ import { notifyApprovalNeeded, notifySafely } from "@/lib/staffNotifications";
 import { canEditOrders, canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, committedBySalesOrder, type SapOrderTarget } from "@/lib/orderSapUpdate";
 import { forgetApprovalChecks } from "@/lib/soApproval/service";
 import { getAllowBackDate, getOrderDocDate } from "@/lib/backDate";
+import { getOrderInvRemark } from "@/lib/orderInvRemark";
+import { getRefNo } from "@/lib/refNo";
 import { isFocReason, orderLineReasonReady, focLineTotalFor } from "@/lib/orderReasons";
 import { getVatRates } from "@/lib/vatRates";
 import { getSoCustomerFields } from "@/lib/sap-b1/soCustomerFields";
@@ -1101,9 +1103,15 @@ async function POSTHandler(
     return getSoCustomerFields({ cardCode: order.sap_card_code ?? "", docDate: soDate, docTotal, supervisorCode: order.supervisor_code || null });
   })();
 
+  // "Invoice notes" (orders.inv_remark) → U_InvNotes "Notes (Invoice)" (SAP size 100).
+  const invRemark = await getOrderInvRemark(orderId);
+  // "Reference" (orders.ref_no) → U_NumAtCard "Reference No." (SAP size 50); empty leaves SAP's value alone.
+  const refNo = await getRefNo("orders", orderId);
   const sapPayload = {
     CardCode: order.sap_card_code,
     Comments: order.remark || undefined,
+    U_InvNotes: invRemark?.slice(0, 100) || undefined,
+    U_NumAtCard: refNo?.slice(0, 50) || undefined,
     DocDate: vnToday,
     DocDueDate: vnToday,
     U_ProdBrand: headerBrand,

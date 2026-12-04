@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, Fragment } from "react";
 import { useParams } from "next/navigation";
 import { styles, btn, Badge, BackLink, SyncButton, ORDER_STATUS_LABELS, orderStatusDisplay } from "../../adminUi";
 import SelfCreateOrderDialog, { type DuplicateSource } from "../SelfCreateOrderDialog";
@@ -9,6 +9,7 @@ import EditOrderDialog from "../EditOrderDialog";
 import ExportOrderDialog from "../ExportOrderDialog";
 import { useFloatingScroll, useColumnWidths } from "../../tableTools";
 import { VN_TIME_ZONE } from "@/lib/vnTime";
+import { useIsMobile } from "@/hooks/useIsMobile";
 
 // 'cancelled' is excluded from the dropdown — it's set exclusively via the
 // dedicated "Cancel Order" button below, which also removes the SAP Draft
@@ -29,6 +30,10 @@ interface OrderDetail {
   id: number; order_number: string; customer_name: string | null; customer_email: string | null;
   delivery_address: string | null; contact_phone: string | null; contact_email?: string | null; subtotal: string; discount_total: string;
   grand_total: string; remark: string | null; status: string; sap_doc_entry: number | null;
+  /** "Invoice notes" → SAP U_InvNotes (absent before scripts/migrate_order_inv_remark.mjs). */
+  inv_remark?: string | null;
+  /** "Reference" → SAP U_NumAtCard (absent before scripts/migrate_ref_no.mjs). */
+  ref_no?: string | null;
   sap_doc_num: number | null; sap_so_number: string | null; created_at: string;
   /** SO date chosen at "create order" (YYYY-MM-DD) → SAP DocDate; null = the push date. */
   doc_date?: string | null;
@@ -323,6 +328,8 @@ const LINE_COL_WIDTH: Record<string, number> = {
 
 export default function AdminOrderDetailPage() {
   const linesScroll = useFloatingScroll();
+  // Phones: lines as cards, the main actions pinned to the bottom of the screen.
+  const isMobile = useIsMobile();
   const lineCols = useColumnWidths((c) => LINE_COL_WIDTH[c] ?? 100, "imv.orderLines.colWidths");
   const params = useParams<{ id: string; locale: string }>();
   const [order, setOrder] = useState<OrderDetail | null>(null);
@@ -580,6 +587,8 @@ export default function AdminOrderDetailPage() {
       warehouse: order.warehouse_code,
       supervisor: order.supervisor_code,
       remark: order.remark,
+      invRemark: order.inv_remark ?? null,
+      refNo: order.ref_no ?? null,
       contactPhone: order.contact_phone,
       contactEmail: order.contact_email ?? null,
       lines: lines.filter((l) => !l.is_gift_line).map((l) => {
@@ -622,12 +631,52 @@ export default function AdminOrderDetailPage() {
     </button>
   );
 
+  // Push / Edit / Update SAP — next to the status on desktop, pinned to the bottom of the screen on phones.
+  const mainActions = (
+    <>
+      {!order.sap_doc_num && (
+        <SyncButton
+          url={`/api/admin/orders/${params.id}/confirm?warehouseCode=${encodeURIComponent(selectedWarehouse)}`}
+          label="Confirm & Push to SAP"
+          loadingLabel="Pushing to SAP..."
+          onDone={(data) => {
+            showSapResult(data);
+            load();
+          }}
+          disabled={!selectedWarehouse}
+        />
+      )}
+      {canFullEdit && (
+        <button type="button" onClick={openFullEdit} disabled={isSaving} style={btn("secondary", isSaving)}
+          title="Change the header and the lines: add, remove or change SKUs, quantities and programs — re-priced with today's setup">
+          ✎ Edit order
+        </button>
+      )}
+      {canEdit && (
+        <button type="button" onClick={() => setEditOpen(true)} disabled={isSaving} style={btn("secondary", isSaving)}
+          title="In SAP already: change warehouse, addresses, supervisor, phone, remark and quantities, then Update SAP">
+          ✎ Edit order
+        </button>
+      )}
+      {canUpdateSap && isPushedToSap && (
+        <SyncButton
+          url={`/api/admin/orders/${params.id}/confirm?mode=update&warehouseCode=${encodeURIComponent(order.warehouse_code || selectedWarehouse)}`}
+          label={order.sap_outdated_at ? "⟳ Update SAP (changes pending)" : "⟳ Update SAP"}
+          loadingLabel="Updating SAP..."
+          onDone={(data) => { showSapResult(data); load(); }}
+          disabled={!(order.warehouse_code || selectedWarehouse)}
+        />
+      )}
+    </>
+  );
+  const hasMainActions = !TERMINAL_STATUSES.includes(order.status) && (!order.sap_doc_num || canFullEdit || canEdit || (canUpdateSap && isPushedToSap));
+
   return (
     <div style={styles.page}>
       <div style={styles.container}>
         <div style={{ ...styles.header, alignItems: "center" }}>
-          <div style={{ display: "flex", alignItems: "flex-start", gap: "1rem" }}>
-            <div style={{ paddingTop: "0.35rem" }}>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: isMobile ? "0.625rem" : "1rem" }}>
+            <div style={{ paddingTop: "0.35rem", flexShrink: 0 }}>
               <BackLink href="../orders" label="← Back" />
             </div>
             <div>
@@ -637,7 +686,7 @@ export default function AdminOrderDetailPage() {
                   <span style={{
                     fontSize: "0.9rem", fontWeight: 400,
                     color: "var(--text-secondary, #64748B)",
-                    marginLeft: "0.75rem",
+                    ...(isMobile ? { display: "block", marginTop: "0.25rem" } : { marginLeft: "0.75rem" }),
                   }}>
                     [ {order.sap_card_name || order.customer_name || order.customer_email} ]
                   </span>
@@ -657,47 +706,16 @@ export default function AdminOrderDetailPage() {
                   value={order.status}
                   disabled={isSaving}
                   onChange={(e) => updateStatus(e.target.value)}
-                  style={styles.input}
+                  style={{ ...styles.input, ...(isMobile ? { flex: "1 1 100%" } : {}) }}
                 >
                   {STATUSES.map((s) => <option key={s} value={s}>{ORDER_STATUS_LABELS[s] || s}</option>)}
                 </select>
-                {order.sap_doc_num ? (
+                {order.sap_doc_num && (
                   <span style={{ fontSize: "0.8125rem", color: "var(--color-primary, #2BBCB3)", fontWeight: 600 }}>
                     ✓ Pushed to SAP — Doc #{order.sap_doc_num}
                   </span>
-                ) : (
-                  <SyncButton
-                    url={`/api/admin/orders/${params.id}/confirm?warehouseCode=${encodeURIComponent(selectedWarehouse)}`}
-                    label="Confirm & Push to SAP"
-                    loadingLabel="Pushing to SAP..."
-                    onDone={(data) => {
-                      showSapResult(data);
-                      load();
-                    }}
-                    disabled={!selectedWarehouse}
-                  />
                 )}
-                {canFullEdit && (
-                  <button type="button" onClick={openFullEdit} disabled={isSaving} style={btn("secondary", isSaving)}
-                    title="Change the header and the lines: add, remove or change SKUs, quantities and programs — re-priced with today's setup">
-                    ✎ Edit order
-                  </button>
-                )}
-                {canEdit && (
-                  <button type="button" onClick={() => setEditOpen(true)} disabled={isSaving} style={btn("secondary", isSaving)}
-                    title="In SAP already: change warehouse, addresses, supervisor, phone, remark and quantities, then Update SAP">
-                    ✎ Edit order
-                  </button>
-                )}
-                {canUpdateSap && isPushedToSap && (
-                  <SyncButton
-                    url={`/api/admin/orders/${params.id}/confirm?mode=update&warehouseCode=${encodeURIComponent(order.warehouse_code || selectedWarehouse)}`}
-                    label={order.sap_outdated_at ? "⟳ Update SAP (changes pending)" : "⟳ Update SAP"}
-                    loadingLabel="Updating SAP..."
-                    onDone={(data) => { showSapResult(data); load(); }}
-                    disabled={!(order.warehouse_code || selectedWarehouse)}
-                  />
-                )}
+                {!isMobile && mainActions}
                 {/* A confirmed SAP Sales Order (Adm Confirmed) is cancelled in SAP too — Admin / Accountant /
                     System Admin, not once AR Approved (the server re-checks: open, nothing delivered / invoiced). */}
                 {exportButton}
@@ -790,7 +808,7 @@ export default function AdminOrderDetailPage() {
                 if (!isPushedToSap && wh) loadStock(wh);
               }}
               disabled={isPushedToSap || warehouses.length === 0}
-              style={styles.input}
+              style={{ ...styles.input, ...(isMobile ? { flex: "1 1 100%", minWidth: 0 } : {}) }}
             >
               {warehouses.length === 0 && <option value="">No warehouse visible to this customer</option>}
               {selectedWarehouse && !warehouses.some((w) => w.code === selectedWarehouse) && (
@@ -826,12 +844,79 @@ export default function AdminOrderDetailPage() {
             {order.doc_date && <div><strong>SO date:</strong> {order.doc_date.split("-").reverse().join("/")}</div>}
             {order.supervisor_code && <div><strong>Sales supervisor:</strong> {order.supervisor_name || order.supervisor_code}</div>}
             <div><strong>Remark:</strong> {order.remark || "—"}</div>
+            <div><strong>Invoice notes:</strong> {order.inv_remark || "—"}</div>
+            <div><strong>Reference:</strong> {order.ref_no || "—"}</div>
             {order.created_by_admin_id && <div><strong>Created by:</strong> {order.created_by_admin_email || `admin #${order.created_by_admin_id}`} (Self create)</div>}
           </div>
         </div>
 
         {/* overflow visible (not the card's hidden) so the floating scrollbar can stick to the window bottom */}
         <div style={{ ...styles.card, overflow: "visible" }}>
+          {isMobile ? (
+            <div style={{ padding: "0.5rem" }}>
+              <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--text-secondary, #64748B)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "0.25rem 0.25rem 0.5rem" }}>
+                {lines.length} line{lines.length !== 1 ? "s" : ""}
+              </div>
+              <div className="m-card-list">
+                {lines.map((l) => {
+                  const avail = l.sap_item_code in availByItem ? availByItem[l.sap_item_code] : l.avail_qty;
+                  const discs = ([["STD", l.period_disc_pct], ["CT", l.contract_disc_pct], ["PM", l.promo_disc_pct]] as [string, string | null | undefined][])
+                    .map(([k, v]) => [k, formatDisc(v)] as const).filter(([, v]) => v);
+                  const editableQty = !hasReasons && !l.is_gift_line && !isPushedToSap;
+                  return (
+                    <div key={l.id} className="m-card" style={l.is_gift_line ? { background: "var(--color-success-light, #ECFDF5)" } : undefined}>
+                      <div className="m-card__row">
+                        <span className="m-card__title" style={{ fontWeight: 600 }}>
+                          {!!l.is_gift_line && <span aria-hidden>🎁 </span>}{l.item_name}
+                          {!!l.is_gift_line && <span style={{ marginLeft: 6, fontSize: "0.6875rem", fontWeight: 700, color: "#065F46" }}>FREE</span>}
+                        </span>
+                        <span className="m-card__value">{formatPrice(l.line_total)}</span>
+                      </div>
+                      <div className="m-card__row">
+                        <span className="m-card__muted" style={{ fontFamily: "monospace" }}>{l.sap_item_code}</span>
+                        <span className="m-card__muted">{formatPrice(l.unit_price)} / {l.uom}</span>
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.375rem 1rem", marginTop: "0.5rem", fontSize: "0.8125rem" }}>
+                        <span>Qty <strong>{formatQty(l.quantity)}</strong></span>
+                        {!hasReasons && (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "0.375rem" }}>
+                            Cfm {editableQty ? <ConfirmQtyInput line={l} onSave={saveConfirmQty} /> : <strong>{formatQty(l.confirm_qty)}</strong>}
+                            {l.confirm_qty !== l.quantity && (
+                              <span style={{
+                                fontSize: "0.7rem", fontWeight: 600,
+                                color: l.customer_confirm_status === "accepted" ? "#059669" : l.customer_confirm_status === "rejected" ? "#DC2626" : "#D97706",
+                              }}>
+                                {l.customer_confirm_status === "accepted" ? "Accepted" : l.customer_confirm_status === "rejected" ? "Rejected" : "Pending"}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                        <span style={{ color: (avail ?? 0) >= l.quantity ? "#059669" : "#DC2626", fontWeight: 600 }}>
+                          Avail {isLoadingStock ? "…" : avail !== null && avail !== undefined ? formatQty(avail) : "—"}
+                        </span>
+                      </div>
+                      {(discs.length > 0 || l.vat_rate !== null || l.reason_code || l.remark || (l.is_gift_line && l.giveaway_promotion_name)) && (
+                        <details style={{ marginTop: "0.375rem" }}>
+                          <summary style={{ fontSize: "0.75rem", color: "var(--color-primary, #2BBCB3)", fontWeight: 600, cursor: "pointer", padding: "0.25rem 0" }}>
+                            Details{discs.length > 0 ? ` · Disc ${discs.map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
+                          </summary>
+                          <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "0.125rem 0.75rem", fontSize: "0.75rem", color: "var(--text-secondary, #64748B)", marginTop: "0.25rem" }}>
+                            <span>Base price</span><span>{formatPrice(l.base_unit_price)}</span>
+                            {discs.map(([k, v]) => <Fragment key={k}><span>{k} Disc</span><span>{v}</span></Fragment>)}
+                            <span>VAT</span><span>{l.vat_rate === null ? "—" : <>{formatPrice(String(lineVat(l)))} ({l.vat_rate}%)</>}</span>
+                            {l.reason_code && <><span>Reason</span><span>{isFocLine(l) ? "FOC · " : ""}{l.reason_code}{l.reason_name ? ` - ${l.reason_name}` : ""}</span></>}
+                            {isFocLine(l) && <><span>FOC Price</span><span>{formatPrice(String(Math.round(Number(l.foc_price ?? 0))))}</span><span>FOC Total</span><span>{formatPrice(String(focTotalOf(l)))}</span></>}
+                            {!!l.is_gift_line && l.giveaway_promotion_name && <><span>Program</span><span>{l.giveaway_promotion_name}{l.giveaway_promotion_code ? ` (${l.giveaway_promotion_code})` : ""}</span></>}
+                            {l.remark && <><span>Remark</span><span>{l.remark}</span></>}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (<>
           <div style={{ display: "flex", justifyContent: "flex-end", padding: "0.375rem 0.75rem 0" }}>
             <button type="button" onClick={lineCols.resetAll} title="Drag a column header's right edge to resize it; double-click it to reset that column"
               style={{ border: "none", background: "none", cursor: "pointer", fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)" }}>
@@ -995,6 +1080,7 @@ export default function AdminOrderDetailPage() {
             </table>
           </div>
           {linesScroll.bar}
+          </>)}
           <div style={{ padding: "1rem", textAlign: "right", fontSize: "0.875rem", borderTop: "1px solid var(--color-gray-200, #E2E8F0)" }}>
             <div>Subtotal: {formatPrice(order.subtotal)}</div>
             <div>Discount: -{formatPrice(order.discount_total)}</div>
@@ -1025,6 +1111,8 @@ export default function AdminOrderDetailPage() {
         </div>
 
         <MessagesThread orderId={order.id} />
+
+        {isMobile && hasMainActions && <div className="m-actionbar">{mainActions}</div>}
       </div>
 
       {editOpen && (

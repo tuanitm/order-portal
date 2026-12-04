@@ -68,7 +68,7 @@ function Picker<T>({ value, placeholder, disabled, search, render, onPick, width
   useEffect(() => {
     if (!open) return;
     const ctl = new AbortController();
-    const t = setTimeout(() => { search(q, ctl.signal).then(setList).catch(() => {}); }, 250);
+    const t = setTimeout(() => { search(q, ctl.signal).then(setList).catch(() => { }); }, 250);
     return () => { clearTimeout(t); ctl.abort(); };
   }, [q, open, search]);
 
@@ -103,8 +103,10 @@ function Picker<T>({ value, placeholder, disabled, search, render, onPick, width
       <input style={{ ...styles.input, width: "100%" }} value={q} placeholder={placeholder} disabled={disabled}
         onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 200)} onChange={(e) => { setQ(e.target.value); setOpen(true); }} />
       {showList && pos && createPortal(
-        <div style={{ ...pos, zIndex: 1000, overflowY: "auto", background: "var(--bg-primary, #fff)",
-          border: "1px solid var(--color-gray-200, #E2E8F0)", borderRadius: 8, boxShadow: "0 8px 24px rgba(15,23,42,0.12)" }}>
+        <div style={{
+          ...pos, zIndex: 1000, overflowY: "auto", background: "var(--bg-primary, #fff)",
+          border: "1px solid var(--color-gray-200, #E2E8F0)", borderRadius: 8, boxShadow: "0 8px 24px rgba(15,23,42,0.12)"
+        }}>
           {list.map((x, i) => (
             <div key={i} onMouseDown={(e) => { e.preventDefault(); onPick(x); setOpen(false); }}
               style={{ padding: "0.45rem 0.7rem", cursor: "pointer", fontSize: "0.8rem", borderBottom: "1px solid var(--color-gray-100, #F1F5F9)" }}
@@ -134,7 +136,7 @@ export default function ArInvoicePage() {
   // Form
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [addresses, setAddresses] = useState<{ billTo: Address[]; shipTo: Address[]; warehouses: { code: string; name?: string | null }[] }>({ billTo: [], shipTo: [], warehouses: [] });
-  const [h, setH] = useState({ billToCode: "", shipToCode: "", invName: "", invTaxNo: "", invAddress: "", docDate: today(), dueDate: today(), taxDate: today(), numAtCard: "", comments: "", warehouseCode: "", departmentCode: "", brandCode: "" });
+  const [h, setH] = useState({ billToCode: "", shipToCode: "", invName: "", invTaxNo: "", invAddress: "", docDate: today(), dueDate: today(), taxDate: today(), numAtCard: "", comments: "", invNotes: "", refNo: "", warehouseCode: "", departmentCode: "", brandCode: "" });
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   const [preview, setPreview] = useState<Preview[] | null>(null);
   const [remarks, setRemarks] = useState("");
@@ -150,7 +152,7 @@ export default function ArInvoicePage() {
         // One brand only → preselected.
         if (isNew) setH((x) => ({ ...x, departmentCode: x.departmentCode || j.myDepartment || "", brandCode: x.brandCode || (j.brands?.length === 1 ? j.brands[0].code : "") }));
       }
-    }).catch(() => {});
+    }).catch(() => { });
   }, [isNew]);
 
   const loadCustomer = useCallback(async (code: string, keepAddresses = false) => {
@@ -181,7 +183,7 @@ export default function ArInvoicePage() {
       const d = j.doc;
       setH({
         billToCode: d.bill_to_code ?? "", shipToCode: d.ship_to_code ?? "", invName: d.inv_name ?? "", invTaxNo: d.inv_tax_no ?? "", invAddress: d.inv_address ?? "",
-        docDate: d.doc_date, dueDate: d.due_date, taxDate: d.tax_date, numAtCard: d.num_at_card ?? "", comments: d.comments ?? "",
+        docDate: d.doc_date, dueDate: d.due_date, taxDate: d.tax_date, numAtCard: d.num_at_card ?? "", comments: d.comments ?? "", invNotes: d.inv_notes ?? "", refNo: d.ref_no ?? "",
         warehouseCode: d.warehouse_code ?? "", departmentCode: d.department_code ?? "", brandCode: String(d.brand_code ?? ""),
       });
       setLines(j.lines.map((l: Detail["lines"][number]) => ({
@@ -189,7 +191,7 @@ export default function ArInvoicePage() {
         quantity: String(Number(l.quantity)), unitPrice: groupDigits(String(Number(l.unit_price))), discountPct: String(Number(l.discount_pct)), vatGroup: l.vat_group ?? "", description: l.description ?? "",
         rbtRef: l.rbt_ref, rbtCode: l.rbt_code, rbtName: l.rbt_name, rbtAmount: null,
       })));
-      if (j.can.edit) loadCustomer(d.sap_card_code, true).catch(() => {});
+      if (j.can.edit) loadCustomer(d.sap_card_code, true).catch(() => { });
       else setCustomer({ sap_card_code: d.sap_card_code, card_name: d.card_name, mst_code: d.inv_tax_no, cus_grp01: null, bill_to_default: null, ship_to_default: null });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load");
@@ -357,8 +359,10 @@ export default function ArInvoicePage() {
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   {st.lines.length === 0 && <span style={{ fontSize: "0.8rem", color: "var(--text-tertiary)" }}>—</span>}
                   {st.lines.map((l) => (
-                    <span key={l.userCode} title={l.remarks ?? ""} style={{ fontSize: "0.78rem", padding: "2px 8px", borderRadius: 999,
-                      background: l.status === "Y" ? "#ECFDF5" : l.status === "N" ? "#FEF2F2" : "#FFFBEB", color: l.status === "Y" ? "#065F46" : l.status === "N" ? "#B91C1C" : "#92400E" }}>
+                    <span key={l.userCode} title={l.remarks ?? ""} style={{
+                      fontSize: "0.78rem", padding: "2px 8px", borderRadius: 999,
+                      background: l.status === "Y" ? "#ECFDF5" : l.status === "N" ? "#FEF2F2" : "#FFFBEB", color: l.status === "Y" ? "#065F46" : l.status === "N" ? "#B91C1C" : "#92400E"
+                    }}>
                       {l.status === "Y" ? "✓" : l.status === "N" ? "✕" : "…"} {l.userCode}{l.userName ? ` (${l.userName})` : ""}{l.updatedAt && l.status !== "W" ? ` · ${dmy(l.updatedAt)}${l.updatedAt.slice(10)}` : ""}{l.remarks ? ` · “${l.remarks}”` : ""}
                     </span>
                   ))}
@@ -444,9 +448,6 @@ export default function ArInvoicePage() {
             <Field title="Tax code (MST)" width={160}><input style={input} disabled={!editable} maxLength={20} value={h.invTaxNo} onChange={(e) => setH({ ...h, invTaxNo: e.target.value })} /></Field>
             <Field title="Invoice address" width={520}><input style={input} disabled={!editable} maxLength={200} value={h.invAddress} onChange={(e) => setH({ ...h, invAddress: e.target.value })} /></Field>
           </div>
-          <div style={{ marginTop: "0.85rem" }}>
-            <Field title="Remarks" width="100%"><input style={input} disabled={!editable} maxLength={254} value={h.comments} placeholder="e.g. CKTM T10.2026 CUỐI THÁNG" onChange={(e) => setH({ ...h, comments: e.target.value })} /></Field>
-          </div>
         </div>
 
         {/* Open rebates of the customer */}
@@ -461,32 +462,32 @@ export default function ArInvoicePage() {
             </div>
             {rebateWarning ? <div style={{ padding: "0.9rem 1rem", fontSize: "0.8rem", color: "#92400E", background: "#FFFBEB" }}>⚠ {rebateWarning}</div>
               : rebates.length === 0 ? <div style={{ padding: "0.9rem 1rem", fontSize: "0.8rem", color: "var(--text-tertiary)" }}>No open rebate for this customer in SAP.</div> : (
-              <div style={{ maxHeight: 260, overflowY: "auto" }}>
-                <table style={styles.table}>
-                  <thead><tr>{["", "Rebate", "Program", "Amount", "Valid", "Created by", ""].map((x, i) => <th key={i} style={{ ...th, textAlign: i === 3 ? "right" : "left" }}>{x}</th>)}</tr></thead>
-                  <tbody>
-                    {rebates.map((r) => {
-                      const onLine = lines.some((l) => l.rbtRef === r.docEntry);
-                      const blocked = !!r.usedBy || onLine;
-                      return (
-                        <tr key={r.docEntry} style={{ opacity: blocked ? 0.55 : 1 }}>
-                          <td style={{ ...td, width: 30 }}>
-                            <input type="checkbox" disabled={blocked} checked={rebateSel.has(r.docEntry)}
-                              onChange={(e) => setRebateSel((x) => { const n2 = new Set(x); if (e.target.checked) n2.add(r.docEntry); else n2.delete(r.docEntry); return n2; })} />
-                          </td>
-                          <td style={{ ...td, whiteSpace: "nowrap", fontWeight: 600 }}>{r.code}</td>
-                          <td style={td}>{r.name}</td>
-                          <td style={{ ...td, textAlign: "right", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{money(r.amount)}</td>
-                          <td style={{ ...td, whiteSpace: "nowrap", fontSize: "0.75rem" }}>{dmy(r.validFrom)} → {dmy(r.validTo)}</td>
-                          <td style={{ ...td, fontSize: "0.75rem" }}>{r.creator}</td>
-                          <td style={{ ...td, fontSize: "0.75rem", color: "#B45309" }}>{r.usedBy ? `on ${r.usedBy}` : onLine ? "on this invoice" : ""}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                <div style={{ maxHeight: 260, overflowY: "auto" }}>
+                  <table style={styles.table}>
+                    <thead><tr>{["", "Rebate", "Program", "Amount", "Valid", "Created by", ""].map((x, i) => <th key={i} style={{ ...th, textAlign: i === 3 ? "right" : "left" }}>{x}</th>)}</tr></thead>
+                    <tbody>
+                      {rebates.map((r) => {
+                        const onLine = lines.some((l) => l.rbtRef === r.docEntry);
+                        const blocked = !!r.usedBy || onLine;
+                        return (
+                          <tr key={r.docEntry} style={{ opacity: blocked ? 0.55 : 1 }}>
+                            <td style={{ ...td, width: 30 }}>
+                              <input type="checkbox" disabled={blocked} checked={rebateSel.has(r.docEntry)}
+                                onChange={(e) => setRebateSel((x) => { const n2 = new Set(x); if (e.target.checked) n2.add(r.docEntry); else n2.delete(r.docEntry); return n2; })} />
+                            </td>
+                            <td style={{ ...td, whiteSpace: "nowrap", fontWeight: 600 }}>{r.code}</td>
+                            <td style={td}>{r.name}</td>
+                            <td style={{ ...td, textAlign: "right", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{money(r.amount)}</td>
+                            <td style={{ ...td, whiteSpace: "nowrap", fontSize: "0.75rem" }}>{dmy(r.validFrom)} → {dmy(r.validTo)}</td>
+                            <td style={{ ...td, fontSize: "0.75rem" }}>{r.creator}</td>
+                            <td style={{ ...td, fontSize: "0.75rem", color: "#B45309" }}>{r.usedBy ? `on ${r.usedBy}` : onLine ? "on this invoice" : ""}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
           </div>
         )}
 
@@ -542,43 +543,57 @@ export default function ArInvoicePage() {
               </tbody>
             </table>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 12, padding: "0.75rem 1rem", borderTop: "1px solid var(--color-gray-200, #E2E8F0)" }}>
-            <div>{editable && <button type="button" style={btn("secondary")} onClick={() => setLines((ls) => [...ls, emptyLine()])}>+ Add line</button>}</div>
-            <div style={{ display: "grid", gridTemplateColumns: "auto auto", gap: "0.2rem 1.5rem", fontSize: "0.85rem", fontVariantNumeric: "tabular-nums" }}>
-              <span>Total before VAT</span><b style={{ textAlign: "right" }}>{money(totals.before)}</b>
-              <span>VAT</span><b style={{ textAlign: "right" }}>{money(totals.vat)}</b>
-              <span style={{ fontWeight: 800 }}>Total</span><b style={{ textAlign: "right", fontSize: "1rem" }}>{money(totals.total)} ₫</b>
+          {editable && (
+            <div style={{ padding: "0.75rem 1rem", borderTop: "1px solid var(--color-gray-200, #E2E8F0)" }}>
+              <button type="button" style={btn("secondary")} onClick={() => setLines((ls) => [...ls, emptyLine()])}>+ Add line</button>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Approval preview + actions */}
-        {editable && (
-          <div style={{ ...styles.cardPadded, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-            <div style={{ fontSize: "0.8125rem" }}>
-              {!preview ? <span style={{ color: "var(--text-tertiary)" }}>Pick a customer and items to see whether SAP will ask for approval.</span>
-                : applies.length ? <>🔒 Needs approval — Post to SAP saves it as a Draft (Adm Confirmed) for: {applies.map((p) => <b key={p.name}>{p.name} → {p.approvers.join(", ")}</b>).reduce<ReactNode[]>((a, x, i) => (i ? [...a, "; ", x] : [x]), [])}</>
+        {/* Remarks (SAP Comments) | Invoice notes (SAP U_InvNotes) | Reference (SAP U_NumAtCard, 2/5 of Remarks) in front of
+            the Save buttons; approval preview above. Shown read-only once the invoice can't be edited any more. */}
+        <div style={{ ...styles.cardPadded }}>
+          {/* Approval preview (left) | totals on one line (right), above the three boxes. */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "0.5rem 1.5rem", marginBottom: "0.75rem" }}>
+            <div style={{ fontSize: "0.8125rem", flex: "1 1 320px", minWidth: 0 }}>
+              {editable && preview && (applies.length ? <>🔒 Needs approval — Post to SAP saves it as a Draft (Adm Confirmed) for: {applies.map((p) => <b key={p.name}>{p.name} → {p.approvers.join(", ")}</b>).reduce<ReactNode[]>((a, x, i) => (i ? [...a, "; ", x] : [x]), [])}</>
                 : unknown.length ? <>⚠ Couldn’t check {unknown.map((p) => p.name).join(", ")} ({unknown[0].note}) — it will go for approval to be safe.</>
-                : <>✓ No approval template applies for {lookups?.sapUser ?? "you"} — SAP adds the invoice straight away.</>}
-              <div style={{ fontSize: "0.72rem", color: "var(--text-tertiary)", marginTop: 3 }}>Posted as your SAP user {lookups?.sapUser ?? "(set it in My Profile)"} · totals are an estimate, SAP calculates the final VAT.</div>
+                  : <>✓ No approval template applies for {lookups?.sapUser ?? "you"} — SAP adds the invoice straight away.</>)}
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              {!isNew && detail?.can.delete && <button type="button" style={btn("danger", !!busy)} disabled={!!busy} onClick={remove}>Delete</button>}
-              {detail?.can.updateSap ? (
-                // Adm Confirmed, not approved yet: update the SAP draft; the approval starts over.
-                <button type="button" style={btn("primary", !!busy || !customer || !itemCodes)} disabled={!!busy || !customer || !itemCodes}
-                  onClick={() => { if (confirm("Save the changes and update the SAP draft?\n\nThe AR. No stays the same; the approval starts over and the approvers are notified again.")) save(false); }}>
-                  {busy === "save" ? "Updating…" : "Save & Update SAP draft"}
-                </button>
-              ) : (
-                <>
-                  <button type="button" style={btn("secondary", !!busy || !customer)} disabled={!!busy || !customer} onClick={() => save(false)}>{busy === "save" ? "Saving…" : "Save draft"}</button>
-                  <button type="button" style={btn("primary", !!busy || !customer || !itemCodes)} disabled={!!busy || !customer || !itemCodes} onClick={() => save(true)}>{busy === "post" ? "Posting…" : "Save & Post to SAP"}</button>
-                </>
-              )}
+            {/* Same font, size and weight for all three, on one baseline. */}
+            <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "0.25rem 1.5rem", fontSize: "0.875rem", lineHeight: 1.4, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", marginLeft: "auto" }}>
+              <span>Total No. VAT: <b>{money(totals.before)}</b></span>
+              <span>VAT: <b>{money(totals.vat)}</b></span>
+              <span>Total: <b>{money(totals.total)} ₫</b></span>
             </div>
           </div>
-        )}
+          <div className="m-stack" style={{ display: "flex", alignItems: "flex-end", gap: 12 }}>
+            <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+              <div className="m-grid-1" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.4fr)", gap: "0.85rem", alignItems: "start" }}>
+                <Field title="Remarks" width="100%"><textarea rows={1} style={{ ...input, minHeight: 39, height: 39, resize: "vertical", fontFamily: "inherit" }} disabled={!editable} maxLength={254} value={h.comments} placeholder="Invoice remark" onChange={(e) => setH({ ...h, comments: e.target.value })} /></Field>
+                <Field title="Invoice notes" width="100%"><textarea rows={1} style={{ ...input, minHeight: 39, height: 39, resize: "vertical", fontFamily: "inherit" }} disabled={!editable} maxLength={100} value={h.invNotes} placeholder="Invoice note" onChange={(e) => setH({ ...h, invNotes: e.target.value })} /></Field>
+                <Field title="Reference" width="100%"><textarea rows={1} style={{ ...input, minHeight: 39, height: 39, resize: "vertical", fontFamily: "inherit" }} disabled={!editable} maxLength={50} value={h.refNo} placeholder="Ref." title={h.refNo || "Reference No. (SAP U_NumAtCard)"} onChange={(e) => setH({ ...h, refNo: e.target.value })} /></Field>
+              </div>
+            </div>
+            {editable && (
+              <div style={{ display: "flex", gap: 8, flex: "0 0 auto", flexWrap: "wrap" }}>
+                {!isNew && detail?.can.delete && <button type="button" style={btn("danger", !!busy)} disabled={!!busy} onClick={remove}>Delete</button>}
+                {detail?.can.updateSap ? (
+                  // Adm Confirmed, not approved yet: update the SAP draft; the approval starts over.
+                  <button type="button" style={btn("primary", !!busy || !customer || !itemCodes)} disabled={!!busy || !customer || !itemCodes}
+                    onClick={() => { if (confirm("Save the changes and update the SAP draft?\n\nThe AR. No stays the same; the approval starts over and the approvers are notified again.")) save(false); }}>
+                    {busy === "save" ? "Updating…" : "Save & Update SAP draft"}
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" style={btn("secondary", !!busy || !customer)} disabled={!!busy || !customer} onClick={() => save(false)}>{busy === "save" ? "Saving…" : "Save draft"}</button>
+                    <button type="button" style={btn("primary", !!busy || !customer || !itemCodes)} disabled={!!busy || !customer || !itemCodes} onClick={() => save(true)}>{busy === "post" ? "Posting…" : "Save & Post to SAP"}</button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* History */}
         {detail && detail.events.length > 0 && (

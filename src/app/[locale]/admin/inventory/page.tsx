@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { styles, btn } from "../adminUi";
+import { useIsMobile } from "@/hooks/useIsMobile";
 
 interface Warehouse {
   code: string;
@@ -88,6 +89,7 @@ function WarehousePicker({ warehouses, selected, onChange }: {
         type="button"
         disabled={warehouses.length === 0}
         onClick={() => setOpen(!open)}
+        className="m-full m-tap"
         style={{ ...styles.input, minWidth: "240px", textAlign: "left", cursor: "pointer", display: "flex", justifyContent: "space-between", gap: "0.75rem" }}
       >
         <span>🏭 {label}</span><span aria-hidden>▾</span>
@@ -127,6 +129,8 @@ export default function InventoryPage() {
   const limit = 50;
   // "By batch" = report R403's layout (one row per batch); remembered per browser.
   const [view, setView] = useState<View>("batch");
+  // Phones: "By item" is one card per item and warehouse; "By batch" stays the R403 table (scrolls sideways).
+  const isMobile = useIsMobile();
   useEffect(() => {
     try { const v = localStorage.getItem(VIEW_KEY); if (v === "item" || v === "batch") setView(v); } catch { /* storage blocked */ }
   }, []);
@@ -209,7 +213,7 @@ export default function InventoryPage() {
         <div style={styles.header}>
           <div>
             <h1 style={styles.title}>Inventory</h1>
-            <p style={styles.subtitle}>
+            <p className="m-hide" style={styles.subtitle}>
               Live stock from SAP — OnHand, Committed (Open SO + Transfer Requests + Production Orders), Available.
               {view === "batch"
                 ? "By batch: one row per batch, same columns as report R403 (Inventory by Remaining Shelf Life). Lot Status: NORMAL > 50% shelf life left, CẬN DATE ≤ 50%."
@@ -219,14 +223,14 @@ export default function InventoryPage() {
         </div>
 
         {/* ── Controls ─────────────────────────────────────────── */}
-        <div style={{
-          display: "flex", gap: "1rem", marginBottom: "1.5rem",
+        <div className="m-stack" style={{
+          display: "flex", gap: isMobile ? "0.5rem" : "1rem", marginBottom: isMobile ? "1rem" : "1.5rem",
           flexWrap: "wrap", alignItems: "center",
         }}>
           <div role="tablist" aria-label="View" style={{ display: "inline-flex", border: "1px solid var(--color-gray-200, #E2E8F0)", borderRadius: "var(--radius-lg, 8px)", overflow: "hidden" }}>
             {([["item", "By item"], ["batch", "By batch (R403)"]] as const).map(([v, label]) => (
               <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => changeView(v)}
-                style={{ padding: "0.45rem 0.85rem", fontSize: "0.8125rem", fontWeight: 600, border: "none", cursor: "pointer",
+                style={{ padding: "0.45rem 0.85rem", fontSize: "0.8125rem", fontWeight: 600, border: "none", cursor: "pointer", flex: isMobile ? 1 : undefined, minHeight: isMobile ? 40 : undefined,
                   background: view === v ? "var(--color-primary, #2BBCB3)" : "var(--bg-primary, #fff)", color: view === v ? "#fff" : "var(--text-secondary, #64748B)" }}>
                 {label}
               </button>
@@ -281,6 +285,38 @@ export default function InventoryPage() {
             </div>
           ) : view === "batch" ? (
             <BatchTable items={items} warehouseName={warehouseName} />
+          ) : isMobile ? (
+            <div className="m-card-list" style={{ padding: "0.5rem" }}>
+              {items.map((item) => {
+                const available = Number(item.available);
+                return (
+                  <div key={`${item.item_code}|${item.whs_code}`} className="m-card">
+                    <div className="m-card__row">
+                      <span className="m-card__muted" style={{ fontFamily: "monospace", fontWeight: 700, color: "var(--text-secondary, #64748B)" }}>{item.item_code}</span>
+                      <span className="m-card__muted" style={{ fontFamily: "monospace" }} title={item.whs_name || warehouseName(item.whs_code) || undefined}>🏭 {item.whs_code}</span>
+                    </div>
+                    <div className="m-card__title" style={{ fontWeight: 600, marginTop: 2 }}>{item.item_name || "—"}</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.25rem", marginTop: "0.5rem", fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)" }}>
+                      <span>OnHand<strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text-primary, #0F172A)", fontFamily: "monospace" }}>{fmt(Number(item.on_hand))}</strong></span>
+                      <span>Committed<strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text-primary, #0F172A)", fontFamily: "monospace" }}>{fmt(Number(item.committed))}</strong></span>
+                      <span style={{ textAlign: "right" }}>Available {item.uom ? `(${item.uom})` : ""}
+                        <strong style={{ display: "block", fontSize: "1rem", fontFamily: "monospace", color: available > 0 ? "#059669" : available < 0 ? "#DC2626" : "var(--text-tertiary, #94A3B8)" }}>{fmt(available)}</strong>
+                      </span>
+                    </div>
+                    {item.batches.length > 0 && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem 0.75rem", marginTop: "0.5rem", fontSize: "0.75rem", fontFamily: "monospace" }}>
+                        {item.batches.map((b, i) => (
+                          <span key={i} title={b.batch ?? undefined}>
+                            <span style={{ color: b.pct != null ? shelfLifeColor(b.pct) : undefined, fontWeight: 700 }}>{b.pct != null ? `${b.pct}%` : "—"}</span>
+                            <span style={{ color: "var(--text-tertiary, #94A3B8)" }}> × </span>{fmt(b.qty)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           ) : (
             <div style={{ overflowX: "auto" }}>
               <table style={styles.table}>
@@ -360,7 +396,7 @@ export default function InventoryPage() {
         {totalPages > 1 && (
           <div style={{
             display: "flex", justifyContent: "center", alignItems: "center",
-            gap: "0.75rem", marginTop: "1.5rem",
+            gap: "0.75rem", marginTop: isMobile ? "1rem" : "1.5rem",
           }}>
             <button
               disabled={page <= 1}

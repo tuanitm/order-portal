@@ -1,6 +1,8 @@
+import { cleanRefNo, refNoReady, setRefNo, REF_NO_MIGRATION_HINT } from "@/lib/refNo";
 import { allEmails, cleanOrderEmails } from "@/lib/customerContact";
 import { backDateError, getAllowBackDate, orderDocDateReady } from "@/lib/backDate";
 import { vnToday } from "@/lib/vnTime";
+import { cleanInvRemark, invRemarkReady, INV_REMARK_MIGRATION_HINT } from "@/lib/orderInvRemark";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { query, queryOne } from "@/lib/db/connection";
@@ -41,9 +43,9 @@ async function POSTHandler(request: NextRequest) {
 
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
-  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, lines, docDate: rawDocDate, contactEmail: rawEmail } = body as {
+  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, invRemark: rawInvRemark, refNo: rawRefNo, lines, docDate: rawDocDate, contactEmail: rawEmail } = body as {
     customer?: string; warehouse?: string; billTo?: string | null; shipTo?: string | null;
-    supervisor?: string | null; remark?: string | null; lines?: SelfCreateLineRequest[];
+    supervisor?: string | null; remark?: string | null; invRemark?: string | null; refNo?: string | null; lines?: SelfCreateLineRequest[];
     /** Order (E-invoice, SAP U_InvEmail) email(s), "a@x.vn; b@y.vn"; omitted = the customer master's. */
     contactEmail?: string | null;
     /** SO date (YYYY-MM-DD) → SAP DocDate; omitted = today. */
@@ -122,6 +124,12 @@ async function POSTHandler(request: NextRequest) {
         `SELECT code, name FROM sales_supervisors WHERE company_id = ? AND code = ?`, [companyId, supervisor])
     : null;
   if (supervisor && !supervisorRow) return NextResponse.json({ error: `Sales supervisor ${supervisor} not found` }, { status: 400 });
+  // "Invoice notes" → orders.inv_remark → SAP U_InvNotes on push.
+  const invRemark = cleanInvRemark(rawInvRemark);
+  if (invRemark && !(await invRemarkReady())) return NextResponse.json({ error: INV_REMARK_MIGRATION_HINT }, { status: 409 });
+  // "Reference" → orders.ref_no → SAP U_NumAtCard on push.
+  const refNo = cleanRefNo(rawRefNo);
+  if (refNo && !(await refNoReady("orders"))) return NextResponse.json({ error: REF_NO_MIGRATION_HINT }, { status: 409 });
 
   try {
     const products = await priceItemsForCustomer(customer, warehouse, { codes: [...new Set(codes)], brands: getAllowedBrandCodes(guard.session) });
@@ -156,6 +164,13 @@ async function POSTHandler(request: NextRequest) {
       },
       orderLines
     );
+    if (created.length > 0 && invRemark) {
+      await query(
+        `UPDATE orders SET inv_remark = ? WHERE company_id = ? AND id IN (${created.map(() => "?").join(",")})`,
+        [invRemark, companyId, ...created.map((o) => o.orderId)]
+      );
+    }
+    if (created.length > 0 && refNo) await setRefNo("orders", created.map((o) => o.orderId), refNo);
     // The chosen SO date (SAP DocDate on push). Before the migration only today is possible — nothing to store.
     if (created.length > 0 && (await orderDocDateReady())) {
       await query(

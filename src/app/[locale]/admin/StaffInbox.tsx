@@ -109,7 +109,7 @@ export function StaffInboxBell({ locale, pathname, right }: { locale: string; pa
   };
 
   return (
-    <div style={{ position: "fixed", top: "1rem", right, zIndex: 200 }}>
+    <div className={`staff-bell ${right === "1.5rem" ? "staff-bell--msg" : "staff-bell--inbox"}`} style={{ position: "fixed", top: "1rem", right, zIndex: 200 }}>
       <button onClick={() => setOpen((v) => !v)} aria-label={`Notifications${unread ? ` (${unread} new or to approve)` : ""}`}
         title={unread ? `${unread - toDo > 0 ? `${unread - toDo} new` : ""}${unread - toDo > 0 && toDo ? " · " : ""}${toDo ? `${toDo} SO${toDo > 1 ? "s" : ""} to approve` : ""}` : "No new notifications"}
         style={{
@@ -132,7 +132,7 @@ export function StaffInboxBell({ locale, pathname, right }: { locale: string; pa
       {open && (
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 190 }} onClick={() => setOpen(false)} />
-          <div style={{
+          <div className="staff-bell__panel" style={{
             position: "absolute", right: 0, top: "calc(100% + 0.5rem)", background: "var(--bg-primary, #fff)", borderRadius: 8,
             boxShadow: "0 10px 40px rgba(0,0,0,0.12)", border: "1px solid var(--color-gray-200, #E2E8F0)",
             width: 380, maxWidth: "calc(100vw - 2rem)", maxHeight: 460, overflowY: "auto", padding: "0.375rem", zIndex: 201,
@@ -179,7 +179,7 @@ export function StaffInboxBell({ locale, pathname, right }: { locale: string; pa
       )}
 
       {toast && !open && (
-        <button onClick={() => void go(toast)}
+        <button className="staff-toast" onClick={() => void go(toast)}
           style={{
             position: "fixed", right: "1.5rem", top: "4.25rem", width: 340, maxWidth: "calc(100vw - 2rem)", textAlign: "left",
             background: "var(--bg-primary, #fff)", border: "1px solid var(--color-gray-200, #E2E8F0)", borderLeft: "4px solid #DC2626",

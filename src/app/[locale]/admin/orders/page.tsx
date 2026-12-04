@@ -7,6 +7,7 @@ import { styles, btn, Badge, LoadingOrEmpty, ORDER_STATUS_LABELS, orderStatusDis
 import SelfCreateOrderDialog from "./SelfCreateOrderDialog";
 import { useStaffBase } from "../layout";
 import { VN_TIME_ZONE } from "@/lib/vnTime";
+import { useIsMobile } from "@/hooks/useIsMobile";
 
 interface Order {
   id: number;
@@ -45,6 +46,9 @@ const inputStyle: React.CSSProperties = {
   minWidth: "160px",
 };
 
+/** Text style for every column of a cancelled order (Orders list). */
+const CANCELLED_TEXT = { textDecoration: "line-through", color: "var(--text-tertiary, #94A3B8)" } as const;
+
 export default function AdminOrdersPage() {
   const locale = useLocale();
   // /admin or /sales — this page is shared by both areas.
@@ -57,6 +61,8 @@ export default function AdminOrdersPage() {
   const [docNo, setDocNo] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  // Phones: one card per order instead of the wide table.
+  const isMobile = useIsMobile();
 
   // Debounce text filters so we don't hammer the API on every keystroke
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,7 +110,7 @@ export default function AdminOrdersPage() {
         </div>
 
         {/* ── Text filters ─────────────────────────────────────── */}
-        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+        <div className="m-stack" style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
           <input
             style={inputStyle}
             placeholder="🔍 Brand"
@@ -126,6 +132,7 @@ export default function AdminOrdersPage() {
           <button
             onClick={() => setIsCreateOpen(true)}
             title="Create a sales order on behalf of a customer or distributor"
+            className="m-tap"
             style={{ ...btn("primary"), padding: "0.375rem 0.875rem" }}
           >
             ＋ Self create
@@ -146,14 +153,15 @@ export default function AdminOrdersPage() {
         </div>
 
         {/* ── Status pills ──────────────────────────────────────── */}
-        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem", flexWrap: "wrap" }}>
+        {/* Phones: one scrollable row of pills instead of several wrapped lines. */}
+        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem", flexWrap: isMobile ? "nowrap" : "wrap", overflowX: isMobile ? "auto" : undefined, paddingBottom: isMobile ? "0.25rem" : undefined }}>
           {["", "submitted", "processing", "sap_draft_created", "approved", "ar_approved", "delivered", "completed", "rejected", "cancelled"].map((s) => (
             <button
               key={s || "all"}
               onClick={() => setStatus(s)}
               style={{
-                padding: "0.375rem 0.875rem", borderRadius: "var(--radius-full)",
-                fontSize: "0.75rem", fontWeight: 600, cursor: "pointer",
+                padding: isMobile ? "0.5rem 0.875rem" : "0.375rem 0.875rem", borderRadius: "var(--radius-full)",
+                fontSize: "0.75rem", fontWeight: 600, cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap",
                 background: status === s ? "var(--color-primary, #2BBCB3)" : "var(--bg-primary, #fff)",
                 color: status === s ? "#fff" : "var(--text-secondary, #64748B)",
                 border: status === s ? "none" : "1px solid var(--color-gray-200, #E2E8F0)",
@@ -164,6 +172,41 @@ export default function AdminOrdersPage() {
           ))}
         </div>
 
+        {isMobile && !isLoading && orders.length > 0 ? (
+          <div className="m-card-list">
+            {orders.map((o) => {
+              const cancelled = o.status === "cancelled";
+              const strike = cancelled ? CANCELLED_TEXT : undefined;
+              return (
+                <a key={o.id} href={`${staffBase}/orders/${o.id}`} className="m-card">
+                  <div className="m-card__row">
+                    <span className="m-card__title" style={{ fontFamily: "monospace", ...strike }}>
+                      {o.order_number}{o.is_new && <NewBadge title="SO Approval update — open the order to see it" />}
+                    </span>
+                    <Badge {...orderStatusDisplay(o.status, o.ar_status)} />
+                  </div>
+                  <div className="m-card__row">
+                    <span style={{ fontSize: "0.8125rem", minWidth: 0, overflowWrap: "anywhere", ...strike }}>
+                      {o.sap_card_name || o.customer_name || o.customer_email || "—"}
+                      {o.sap_card_code && <span className="m-card__muted"> · {o.sap_card_code}</span>}
+                    </span>
+                    <span className="m-card__value" style={strike}>{formatPrice(o.grand_total)}</span>
+                  </div>
+                  <div className="m-card__row">
+                    <span className="m-card__muted" style={strike}>
+                      {o.brand || "—"}
+                      {o.sap_so_number && <> · <span style={{ fontFamily: "monospace", fontWeight: 600, color: "var(--text-secondary, #64748B)" }}>{o.sap_so_number}</span></>}
+                      {o.sap_outdated_at && <span style={{ marginLeft: 6, fontSize: "0.65rem", fontWeight: 700, color: "#B45309", background: "#FEF3C7", borderRadius: 4, padding: "1px 5px" }}>✎ not in SAP</span>}
+                    </span>
+                    <span className="m-card__muted" style={{ flexShrink: 0, ...strike }}>
+                      {new Date(o.created_at).toLocaleString(undefined, { timeZone: VN_TIME_ZONE, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                    </span>
+                  </div>
+                </a>
+              );
+            })}
+          </div>
+        ) : (
         <div style={styles.card}>
           <LoadingOrEmpty isLoading={isLoading} isEmpty={!isLoading && orders.length === 0} emptyLabel="No orders match" />
           {!isLoading && orders.length > 0 && (
@@ -183,33 +226,38 @@ export default function AdminOrdersPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.map((o) => (
+                  {orders.map((o) => {
+                    // Cancelled: every text column struck through (the Status badge stays readable).
+                    const strike = o.status === "cancelled" ? CANCELLED_TEXT : undefined;
+                    return (
                     <tr key={o.id} style={{ cursor: "pointer" }} onClick={() => (window.location.href = `${staffBase}/orders/${o.id}`)}>
-                      <td style={{ ...styles.td, fontSize: "0.75rem", fontWeight: 600 }}>{o.brand || <em style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</em>}</td>
+                      <td style={{ ...styles.td, fontSize: "0.75rem", fontWeight: 600, ...strike }}>{o.brand || <em style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</em>}</td>
                       <td style={{
                         ...styles.td, fontFamily: "monospace", fontWeight: 600,
-                        ...(o.status === "cancelled" ? { textDecoration: "line-through", color: "var(--text-tertiary, #94A3B8)" } : {}),
+                        ...strike,
                       }}>{o.order_number}{o.is_new && <NewBadge title="SO Approval update — open the order to see it" />}{o.sap_outdated_at && <span title="Edited in the portal — not yet in SAP (Update SAP on the order page)" style={{ marginLeft: 6, fontSize: "0.65rem", fontWeight: 700, color: "#B45309", background: "#FEF3C7", borderRadius: 4, padding: "1px 5px" }}>✎ not in SAP</span>}</td>
-                      <td style={styles.td}>{o.sap_card_code || "—"}</td>
-                      <td style={styles.td}>{o.sap_card_name || o.customer_name || o.customer_email || "—"}</td>
-                      <td style={styles.td}>{formatPrice(o.grand_total)}</td>
-                      <td style={{ ...styles.td, fontFamily: "monospace" }}>{o.sap_doc_num || "—"}</td>
-                      <td style={{ ...styles.td, fontFamily: "monospace", fontWeight: 600, color: o.sap_so_number ? undefined : "var(--text-tertiary, #94A3B8)" }}>
+                      <td style={{ ...styles.td, ...strike }}>{o.sap_card_code || "—"}</td>
+                      <td style={{ ...styles.td, ...strike }}>{o.sap_card_name || o.customer_name || o.customer_email || "—"}</td>
+                      <td style={{ ...styles.td, ...strike }}>{formatPrice(o.grand_total)}</td>
+                      <td style={{ ...styles.td, fontFamily: "monospace", ...strike }}>{o.sap_doc_num || "—"}</td>
+                      <td style={{ ...styles.td, fontFamily: "monospace", fontWeight: 600, color: o.sap_so_number ? undefined : "var(--text-tertiary, #94A3B8)", ...strike }}>
                         {o.sap_so_number || "—"}
                       </td>
                       <td style={styles.td}>
                         <Badge {...orderStatusDisplay(o.status, o.ar_status)} />
                       </td>
-                      <td style={{ ...styles.td, fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)" }}>
+                      <td style={{ ...styles.td, fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)", ...strike }}>
                         {new Date(o.created_at).toLocaleString(undefined, { timeZone: VN_TIME_ZONE })}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </div>
+        )}
       </div>
 
       {isCreateOpen && (

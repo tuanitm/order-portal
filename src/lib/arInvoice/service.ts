@@ -1,3 +1,5 @@
+import { cleanRefNo, getRefNo, refNoReady, setRefNo, REF_NO_MIGRATION_HINT } from "@/lib/refNo";
+import { arInvNotesReady, cleanArInvNotes, getArInvNotes, setArInvNotes, AR_INV_NOTES_MIGRATION_HINT } from "@/lib/arInvoice/invNotes";
 import { backDateError, getAllowBackDate } from "@/lib/backDate";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId, isFillOwnerEnabled } from "@/lib/config";
@@ -82,6 +84,10 @@ export interface ArInvoiceInput {
   taxDate?: string | null;
   numAtCard?: string | null;
   comments?: string | null;
+  /** "Invoice notes" → SAP U_InvNotes (max 100). */
+  invNotes?: string | null;
+  /** "Reference" → SAP U_NumAtCard (max 50). */
+  refNo?: string | null;
   warehouseCode?: string | null;
   departmentCode?: string | null;
   /** Header Brand (SAP U_ProdBrand) — every line's item must be of this brand. */
@@ -107,6 +113,10 @@ export interface ArDocRow {
   tax_date: string;
   num_at_card: string | null;
   comments: string | null;
+  /** "Invoice notes" (ar_documents.inv_notes → U_InvNotes); filled by loadDoc, null before the migration. */
+  inv_notes?: string | null;
+  /** "Reference" (ar_documents.ref_no → U_NumAtCard); filled by loadDoc, null before the migration. */
+  ref_no?: string | null;
   warehouse_code: string | null;
   department_code: string | null;
   total_before_vat: number;
@@ -643,11 +653,16 @@ export async function listArInvoices(session: AdminSession, f: ArListFilters) {
 
 async function loadDoc(session: AdminSession, id: number): Promise<ArDocRow | null> {
   const scope = await customerScopeSql(session);
-  return queryOne<ArDocRow>(
+  const doc = await queryOne<ArDocRow>(
     `SELECT ${DOC_COLS} FROM ar_documents d LEFT JOIN customers c ON c.company_id = d.company_id AND c.sap_card_code = d.sap_card_code
       WHERE d.company_id = ? AND d.id = ? AND d.doc_kind = 'invoice' AND (d.sap_db IS NULL OR d.sap_db = ?) AND ${scope.sql}`,
     [getCompanyId(), id, getHanaSchema(), ...scope.params]
   );
+  if (doc) {
+    doc.inv_notes = await getArInvNotes(id);
+    doc.ref_no = await getRefNo("ar_documents", id);
+  }
+  return doc;
 }
 
 /**
@@ -827,6 +842,10 @@ export async function prepareArInvoice(session: AdminSession, id: number | null,
 export async function saveArInvoice(session: AdminSession, id: number | null, input: ArInvoiceInput): Promise<number> {
   const companyId = getCompanyId();
   const { existing, customer, taxDate, wh, headerBrand, clean, totalBefore, vatSum } = await prepareArInvoice(session, id, input);
+  const invNotes = cleanArInvNotes(input.invNotes);
+  if (invNotes && !(await arInvNotesReady())) throw new ArError(AR_INV_NOTES_MIGRATION_HINT, 409);
+  const refNo = cleanRefNo(input.refNo);
+  if (refNo && !(await refNoReady("ar_documents"))) throw new ArError(REF_NO_MIGRATION_HINT, 409);
   const trim = (v: string | null | undefined, n: number) => (v ?? "").trim().slice(0, n) || null;
   const header = [
     customer.sap_card_code, customer.card_name, trim(input.billToCode, 100), trim(input.shipToCode, 100),
@@ -853,6 +872,8 @@ export async function saveArInvoice(session: AdminSession, id: number | null, in
     );
     await event(docId, "updated", session, null, existing?.status !== "draft" ? `was ${existing?.status === "pending_approval" ? "Adm Confirmed" : existing?.status}` : null);
   }
+  if (input.invNotes !== undefined) await setArInvNotes(docId, invNotes);
+  if (input.refNo !== undefined) await setRefNo("ar_documents", docId, refNo);
   const lineBrands = [...new Set(clean.map((l) => l.brand_code).filter(Boolean))];
   await query(`UPDATE ar_documents SET brand_code = ? WHERE company_id = ? AND id = ?`, [headerBrand ?? (lineBrands.length === 1 ? lineBrands[0] : null), companyId, docId]);
   await query(`DELETE FROM ar_document_lines WHERE company_id = ? AND ar_document_id = ?`, [companyId, docId]);
@@ -979,6 +1000,10 @@ async function buildPayload(session: AdminSession, doc: ArDocRow, lines: ArLineR
     TaxDate: doc.tax_date,
     // NumAtCard is left to SAP — it numbers every A/R invoice itself (10172, 10181, …).
     Comments: doc.comments || undefined,
+    // "Invoice notes" → Notes (Invoice). "" (not omitted) so clearing it in the portal clears the SAP draft too.
+    U_InvNotes: doc.inv_notes?.slice(0, 100) ?? "",
+    // "Reference" → Reference No. (UDF U_NumAtCard, not NumAtCard); "" so clearing it clears the draft too.
+    U_NumAtCard: doc.ref_no?.slice(0, 50) ?? "",
     JournalMemo: (doc.comments || "").slice(0, 50) || undefined,
     // E-invoice fields — the same on all 423 typed-in service invoices in SAP (last 6 months):
     // form 1/005, series C<yy>TMV (posting year), tax category 1001, issue = Y, customer invoice format 10.

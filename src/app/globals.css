@@ -1770,3 +1770,286 @@ ul, ol {
   max-width: 400px;
   margin-bottom: var(--space-8);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Staff portals (Admin / Sales / Account — StaffShell in admin/layout.tsx).
+   Desktop is unchanged: everything below only switches on at ≤ 768 px
+   (useIsMobile() in src/hooks/useIsMobile.ts uses the same width).
+   Pages are styled inline, so the phone overrides need !important.
+   ═══════════════════════════════════════════════════════════════════════ */
+.staff-topbar,
+.staff-sidebar__close,
+.staff-backdrop,
+.m-only {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* ── Shell: top bar + slide-in menu ── */
+  .staff-shell {
+    flex-direction: column;
+  }
+  .staff-topbar {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    position: sticky;
+    top: 0;
+    z-index: 150;
+    height: 56px;
+    padding: 0 6.75rem 0 0.25rem; /* the two bells are fixed on the right */
+    background: var(--bg-primary, #fff);
+    border-bottom: 1px solid var(--color-gray-200, #E2E8F0);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  }
+  .staff-topbar__menu {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-primary, #0F172A);
+    cursor: pointer;
+  }
+  .staff-topbar__menu:active {
+    background: var(--bg-secondary, #F8FAFC);
+  }
+  .staff-topbar__title {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--text-primary, #0F172A);
+  }
+  .staff-sidebar {
+    position: fixed !important;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 400;
+    width: min(300px, 85vw) !important;
+    transform: translateX(-105%);
+    transition: transform 0.22s ease;
+    box-shadow: 0 0 40px rgba(15, 23, 42, 0.25);
+  }
+  .staff-sidebar.is-open {
+    transform: none;
+  }
+  .staff-sidebar nav a,
+  .staff-sidebar nav button {
+    min-height: 44px;
+    font-size: 0.9375rem !important;
+  }
+  .staff-sidebar__close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--color-gray-200, #E2E8F0);
+    border-radius: 8px;
+    background: var(--bg-primary, #fff);
+    color: var(--text-secondary, #64748B);
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+  .staff-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 390;
+    background: rgba(15, 23, 42, 0.45);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .staff-sidebar {
+      transition: none;
+    }
+  }
+
+  /* Bells move into the top bar; their lists open full width under it. */
+  .staff-bell {
+    top: 8px !important;
+  }
+  .staff-bell--msg {
+    right: 0.5rem !important;
+  }
+  .staff-bell--inbox {
+    right: 3.5rem !important;
+  }
+  .staff-bell__panel {
+    position: fixed !important;
+    top: 60px !important;
+    left: 0.5rem !important;
+    right: 0.5rem !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    max-height: calc(100dvh - 76px) !important;
+  }
+  .staff-toast {
+    top: 62px !important;
+    left: 0.5rem !important;
+    right: 0.5rem !important;
+    width: auto !important;
+  }
+
+  /* ── Every page ── */
+  .staff-main > div {
+    min-height: 0 !important;
+    padding: 0.875rem 0.625rem 2rem !important;
+  }
+  .staff-main h1 {
+    font-size: 1.25rem !important;
+  }
+  /* 16 px stops iOS Safari zooming in when an input gets focus. */
+  .staff-shell input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .staff-shell select,
+  .staff-shell textarea {
+    font-size: 16px !important;
+  }
+  /* Wide tables scroll sideways inside their own box, never the whole page. */
+  .staff-main table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* ── Opt-in helpers for phone layouts ── */
+  .m-only {
+    display: revert;
+  }
+  .m-hide {
+    display: none !important;
+  }
+  /* A grid that becomes one column on phones. */
+  .m-grid-1 {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .m-stack {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+  .m-stack > * {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+  .m-full {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+  .m-tap {
+    min-height: 44px;
+  }
+  /* A dialog panel that fills the phone screen. */
+  .m-dialog {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: 100% !important;
+    max-height: none !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+  }
+  .m-dialog-overlay {
+    padding: 0 !important;
+  }
+  /* Actions pinned to the bottom of the screen (or of a full-screen dialog). */
+  .m-actionbar {
+    position: sticky !important;
+    bottom: 0;
+    z-index: 20;
+    display: flex !important;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0 -0.625rem !important;
+    padding: 0.625rem !important;
+    background: var(--bg-primary, #fff) !important;
+    border-top: 1px solid var(--color-gray-200, #E2E8F0) !important;
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+  }
+  .m-actionbar > * {
+    flex: 1 1 0;
+    min-width: 40%;
+  }
+  .m-actionbar button,
+  .m-actionbar > a {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+  /* SyncButton (button + result text): the text goes under the button, kept short. */
+  .m-actionbar > div {
+    flex-wrap: wrap !important;
+    gap: 0.25rem !important;
+  }
+  .m-actionbar > div > span {
+    flex-basis: 100%;
+    max-height: 3.6em;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  /* The first column stays put while a wide table scrolls sideways. */
+  .m-sticky-first tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--bg-primary, #fff);
+    box-shadow: 1px 0 0 var(--color-gray-200, #E2E8F0);
+  }
+}
+
+/* Phone card lists (rendered only when useIsMobile() is true). */
+.m-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.m-card {
+  display: block;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--color-gray-200, #E2E8F0);
+  border-radius: 10px;
+  background: var(--bg-primary, #fff);
+  color: var(--text-primary, #0F172A);
+  text-decoration: none;
+}
+.m-card:active {
+  background: var(--bg-secondary, #F8FAFC);
+}
+.m-card__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.m-card__row + .m-card__row {
+  margin-top: 0.25rem;
+}
+.m-card__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+.m-card__muted {
+  min-width: 0;
+  font-size: 0.75rem;
+  color: var(--text-tertiary, #94A3B8);
+}
+.m-card__value {
+  flex-shrink: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
