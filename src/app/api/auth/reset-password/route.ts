@@ -1,3 +1,4 @@
+import { clearLoginLock } from "@/lib/auth/loginLockout";
 import { isStrongPassword, WEAK_PASSWORD_ERROR } from "@/lib/passwordPolicy";
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
@@ -57,6 +58,8 @@ export async function POST(request: NextRequest) {
       );
       if (!account) continue;
       await query(`UPDATE ${table} SET password_hash = ? WHERE company_id = ? AND id = ?`, [passwordHash, getCompanyId(), account.id]);
+      // A new password also lifts a wrong-password lock.
+      await clearLoginLock(table, account.id).catch(() => undefined);
       await logAuditEvent({
         actorType, actorId: account.id, actorLabel: account.userid || decoded.email,
         action: "password_reset", entityType: actorType === "admin" ? "staff" : "user", entityId: account.id,

@@ -63,6 +63,7 @@ const EXACT: Record<string, string> = {
   "Password has been reset successfully": "Đặt lại mật khẩu thành công",
   // login / identify / sign-up / OTP
   "Login failed": "Đăng nhập không thành công",
+  "Too many failed logins from this network — please wait and try again later.": "Đăng nhập sai quá nhiều lần từ mạng này — vui lòng chờ và thử lại sau.",
   "Identifier and password are required": "Vui lòng nhập tài khoản và mật khẩu",
   "Identifier is required": "Vui lòng nhập email, số điện thoại hoặc mã số thuế",
   "Account is disabled": "Tài khoản đã bị vô hiệu hóa",
@@ -91,6 +92,7 @@ const EXACT: Record<string, string> = {
 };
 
 const RULES: Rule[] = [
+  [/^Too many wrong passwords — this account is locked\. Try again in (\d+) minutes?\.$/, (m) => `Nhập sai mật khẩu quá nhiều lần — tài khoản tạm khóa. Vui lòng thử lại sau ${m[1]} phút.`],
   [/^Order is already (\w+)$/, (m) => `Đơn hàng đã ở trạng thái ${STATUS_VI[m[1]] ?? m[1]}`],
   [/^Too many codes \(max (\d+)\)$/, (m) => `Quá nhiều mã sản phẩm (tối đa ${m[1]})`],
   [/^At most (\d+) items per order$/, (m) => `Mỗi đơn hàng tối đa ${m[1]} sản phẩm`],

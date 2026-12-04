@@ -1,3 +1,4 @@
+import { currentLocks } from "@/lib/auth/loginLockout";
 import { NextRequest, NextResponse } from "next/server";
 import { hasSapAccountKind, sapUserCodeClash, adoptSharedSapPassword } from "@/lib/sap-b1/userCredentials";
 import { isSingleEmail } from "@/lib/emailFormat";
@@ -58,6 +59,13 @@ export async function GET(request: NextRequest) {
         [companyId, ...(search ? [like, like, like, like, like] : [])]
       )
     : [];
+  // Wrong-password locks (none before scripts/migrate_login_lockout.mjs).
+  const [staffLocks, customerLocks] = await Promise.all([
+    wantStaff ? currentLocks("admin_users").catch(() => new Map<number, number>()) : new Map<number, number>(),
+    wantCustomers ? currentLocks("users").catch(() => new Map<number, number>()) : new Map<number, number>(),
+  ]);
+  for (const r of staff) r.locked_seconds = staffLocks.get(Number(r.id)) ?? 0;
+  for (const r of customers) r.locked_seconds = customerLocks.get(Number(r.id)) ?? 0;
   return NextResponse.json({ users: [...staff, ...customers] });
 }
 

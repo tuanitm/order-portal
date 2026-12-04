@@ -6,6 +6,9 @@ import { getCompanyId } from "@/lib/config";
 import { isHttpsRequest } from "@/lib/auth/cookies";
 import { signStaffToken, homePathForKind, type RoleKind } from "@/lib/auth/adminSession";
 import { logAuditEvent } from "@/lib/auditLog";
+import {
+  MAX_FAILED_LOGINS, LOCK_MINUTES, IP_BLOCKED_MESSAGE, clearLoginLock, ipBlockedSeconds, lockedMessage, lockedSeconds, recordFailedLogin, recordIpFailure,
+} from "@/lib/auth/loginLockout";
 
 const JWT_SECRET = process.env.JWT_SECRET || "order-portal-secret-key-change-in-production";
 
@@ -79,6 +82,13 @@ export async function findUserByIdentifier(identifier: string): Promise<LoginUse
  * With "change password at next login" set, `redirect` points at the change
  * password page instead. The response also returns `kind`.
  */
+/** Count a failed login against the caller's network address; audit the moment it gets blocked. */
+async function ipFailure(request: NextRequest, label: string): Promise<void> {
+  if (recordIpFailure(request)) {
+    await logAuditEvent({ actorType: "customer", actorLabel: label, action: "login_ip_blocked", details: { minutes: LOCK_MINUTES }, request });
+  }
+}
+
 export async function loginResponse(
   request: NextRequest,
   identifier: unknown,
@@ -89,19 +99,43 @@ export async function loginResponse(
     return NextResponse.json({ error: "Identifier and password are required" }, { status: 400 });
   }
   const value = identifier.trim();
+  // Too many wrong logins from this network address → refuse before even looking the account up.
+  const ipWait = ipBlockedSeconds(request);
+  if (ipWait > 0) {
+    return NextResponse.json({ error: IP_BLOCKED_MESSAGE }, { status: 429, headers: { "Retry-After": String(ipWait) } });
+  }
   const user = await findUserByIdentifier(value);
   const kind: RoleKind = user?.account === "staff" ? (user.kind ?? "admin") : "customer";
   const actorType = kind === "customer" ? "customer" : "admin";
   const label = user?.email || user?.userid || value;
 
   if (!user) {
+    await ipFailure(request, value);
     await logAuditEvent({ actorType: "customer", actorLabel: value, action: "login_failed", details: { reason: "no_such_account" }, request });
     return NextResponse.json({ error: "Sai tên hoặc mật khẩu!" }, { status: 401 });
   }
+  // Locked after too many wrong passwords: refused even with the right one (checked before the password).
+  const table = user.account === "staff" ? "admin_users" : "users";
+  const lockWait = await lockedSeconds(table, user.id);
+  if (lockWait > 0) {
+    await logAuditEvent({ actorType, actorId: user.id, actorLabel: label, action: "login_failed", details: { reason: "account_locked", secondsLeft: lockWait }, request });
+    return NextResponse.json({ error: lockedMessage(lockWait), locked: true }, { status: 423, headers: { "Retry-After": String(lockWait) } });
+  }
   if (!(await bcrypt.compare(password, user.password_hash))) {
-    await logAuditEvent({ actorType, actorId: user.id, actorLabel: label, action: "login_failed", details: { reason: "bad_password" }, request });
+    await ipFailure(request, label);
+    const { lockedSeconds: justLocked, failures } = await recordFailedLogin(table, user.id);
+    await logAuditEvent({ actorType, actorId: user.id, actorLabel: label, action: "login_failed", details: { reason: "bad_password", failuresInARow: failures }, request });
+    if (justLocked > 0) {
+      await logAuditEvent({
+        actorType, actorId: user.id, actorLabel: label, action: "account_locked",
+        entityType: user.account === "staff" ? "staff" : "user", entityId: user.id,
+        details: { failures: MAX_FAILED_LOGINS, minutes: LOCK_MINUTES }, request,
+      });
+      return NextResponse.json({ error: lockedMessage(justLocked), locked: true }, { status: 423, headers: { "Retry-After": String(justLocked) } });
+    }
     return NextResponse.json({ error: "Sai tên hoặc mật khẩu!" }, { status: 401 });
   }
+  await clearLoginLock(table, user.id).catch(() => undefined);
   if (!user.is_active) {
     await logAuditEvent({ actorType, actorId: user.id, actorLabel: label, action: "login_failed", details: { reason: "inactive" }, request });
     return NextResponse.json({ error: "Account is disabled" }, { status: 403 });

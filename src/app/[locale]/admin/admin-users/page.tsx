@@ -28,6 +28,8 @@ interface UserRow {
   role_name: string | null;
   role_kind: RoleKind | null;
   order_count: number;
+  /** Seconds left on a wrong-password lock (0 = not locked). */
+  locked_seconds?: number;
 }
 interface RoleOption { id: number; name: string; kind: RoleKind }
 interface Department { ocr_code: string; ocr_name: string | null }
@@ -411,6 +413,11 @@ export default function UsersPage() {
                           : u.role_kind === "customer" && u.approval_status !== "approved"
                             ? <Badge label={u.approval_status === "pending" ? "Pending approval" : "Rejected"} tone={u.approval_status === "pending" ? "warning" : "error"} />
                             : <Badge label="Active" tone="success" />}
+                        {!!u.locked_seconds && (
+                          <div style={{ marginTop: 4 }} title="Locked after 10 wrong passwords in a row">
+                            <Badge label={`🔒 Locked · ${Math.max(1, Math.ceil(u.locked_seconds / 60))} min`} tone="error" />
+                          </div>
+                        )}
                       </td>
                       <td style={{ ...styles.td, textAlign: "center" }}>
                         <input type="checkbox" checked={!!u.must_change_password} title="Change password at next login"
@@ -418,6 +425,10 @@ export default function UsersPage() {
                       </td>
                       <td style={{ ...styles.td, whiteSpace: "nowrap" }}>
                         <button style={{ ...btn("secondary"), padding: "0.25rem 0.625rem" }} onClick={() => edit(u)}>Edit</button>{" "}
+                        {!!u.locked_seconds && (
+                          <><button style={{ ...btn("primary"), padding: "0.25rem 0.625rem" }} title="Lift the wrong-password lock now"
+                            onClick={() => quickPatch(u, { unlock: true })}>Unlock</button>{" "}</>
+                        )}
                         <button style={{ ...btn("secondary"), padding: "0.25rem 0.625rem" }} onClick={() => quickPatch(u, { isActive: !u.is_active })}>
                           {u.is_active ? "Deactivate" : "Activate"}
                         </button>{" "}

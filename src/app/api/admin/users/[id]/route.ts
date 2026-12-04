@@ -1,3 +1,4 @@
+import { clearLoginLock } from "@/lib/auth/loginLockout";
 import { NextRequest, NextResponse } from "next/server";
 import { hasSapAccountKind, sapUserCodeClash, adoptSharedSapPassword } from "@/lib/sap-b1/userCredentials";
 import { isSingleEmail } from "@/lib/emailFormat";
@@ -171,8 +172,20 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
     set("password_hash", await bcrypt.hash(body.password, 12), "password");
   }
 
-  if (updates.length === 0) return NextResponse.json({ error: "No valid fields to update" }, { status: 400 });
   const table = account === "staff" ? "admin_users" : "users";
+  // "Unlock" on the Users page, or a new password set here: lift a wrong-password lock.
+  if (body.unlock === true || (typeof body.password === "string" && body.password.length > 0)) {
+    await clearLoginLock(table, userId);
+    if (body.unlock === true) {
+      await logAuditEvent({
+        actorType: "admin", actorId: guard.session.adminId, actorLabel: guard.session.email,
+        action: "account_unlocked", entityType: account === "staff" ? "staff" : "user", entityId: userId,
+        details: { account, target: target.userid || target.email }, request,
+      });
+      if (updates.length === 0) return NextResponse.json({ success: true });
+    }
+  }
+  if (updates.length === 0) return NextResponse.json({ error: "No valid fields to update" }, { status: 400 });
   try {
     await query(`UPDATE ${table} SET ${updates.join(", ")} WHERE company_id = ? AND id = ?`, [...values, getCompanyId(), userId]);
   } catch (error: unknown) {
