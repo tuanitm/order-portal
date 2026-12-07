@@ -12,6 +12,7 @@ import { ensureUserSapSession, sapRequestAsUser, SapPasswordInvalidError } from 
 import { SapSessionExpiredError } from "@/lib/sap-b1/userSession";
 import { queryHana, queryHanaInSchema, getHanaSchema } from "@/lib/hana/client";
 import { notifyArApprovalNeeded, markNotificationsRead } from "@/lib/staffNotifications";
+import { vnDateTime } from "@/lib/vnTime";
 
 /**
  * AR Invoice entered on the portal (free entry) and added to SAP B1 as an
@@ -373,7 +374,7 @@ export function portalRequest(doc: Pick<ArDocRow, "portal_approval" | "sap_draft
         wstCode: st.wstCode, name: st.name, sortId: stages.length + 1, maxReqr: st.maxReqr, maxRejReqr: st.maxRejReqr,
         lines: st.authorizers.map((a) => {
           const d = decs.find((x) => lc(x.userCode) === lc(a.userCode));
-          return { userCode: a.userCode, userName: a.userName, status: d ? d.decision : "W", remarks: d?.remarks ?? null, updatedAt: d ? d.at.slice(0, 16).replace("T", " ") : null };
+          return { userCode: a.userCode, userName: a.userName, status: d ? d.decision : "W", remarks: d?.remarks ?? null, updatedAt: d ? vnDateTime(d.at) : null };
         }),
       });
       if (status === "W" && !open) {

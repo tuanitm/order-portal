@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, type CSSProperties } from "react";
 import { styles, btn, Badge, LoadingOrEmpty } from "../adminUi";
+import { vnDateTime } from "@/lib/vnTime";
 
 type RoleKind = "super_admin" | "admin" | "sales" | "account" | "customer";
 
@@ -329,7 +330,7 @@ export default function UsersPage() {
                           placeholder={form.sapPasswordSavedAt ? "•••••• saved — type to replace" : "not saved"}
                           onChange={(e) => setForm({ ...form, sapPassword: e.target.value })} />
                         <div style={hint}>
-                          {form.sapPasswordSavedAt ? `Saved ${form.sapPasswordSavedAt.slice(0, 16).replace("T", " ")}. ` : ""}
+                          {form.sapPasswordSavedAt ? `Saved ${vnDateTime(form.sapPasswordSavedAt)}. ` : ""}
                           Checked with an SAP login, stored encrypted (Fernet). Changing the SAP user code clears it.
                         </div>
                       </div>

@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { styles, btn, Badge, BackLink } from "../../../admin/adminUi";
 import { useFloatingScroll } from "../../../admin/tableTools";
 import { useStaffBase } from "../../../admin/layout";
+import { vnDateTime } from "@/lib/vnTime";
 
 /**
  * SO Approval — review one Sales Order.
@@ -70,6 +71,8 @@ interface Detail {
   undo?: { canUndo: boolean; reason: string | null; approvedBy: string | null; invoices: number[] };
   reopened?: boolean;
   procedure: Procedure;
+  editsPending?: { at: string; by: string | null; message: string } | null;
+  totalMismatch?: { portal: number; sap: number; diff: number; message: string } | null;
   decide: { canDecide: boolean; reason: string | null; stages: { templateName: string; stageName: string }[]; completes: boolean; override: boolean; requestNo: number | null };
   sapSession: { sapUser: string; expiresAt: number } | null;
   /** SAP login saved in My Profile — approving signs in with it automatically. */
@@ -588,7 +591,7 @@ It goes back to U_DataStatus I in SAP (not released) and waits for approval agai
               <div style={{ fontSize: "0.8125rem", color: "var(--text-secondary, #64748B)", marginTop: 4 }}>
                 DocEntry <strong>{sap?.docEntry ?? order.docEntry}</strong> · DocNum {sap?.docNum ?? "—"}
                 {order.source === "portal" ? ` · Portal ${order.orderNumber}` : " · created in SAP"}
-                {order.creator ? ` by SAP user ${order.creator}` : ""} · {order.createdAt?.slice(0, 16).replace("T", " ")}
+                {order.creator ? ` by SAP user ${order.creator}` : ""} · {order.source === "portal" ? vnDateTime(order.createdAt) : order.createdAt?.slice(0, 10)}
               </div>
               <div style={{ marginTop: "0.75rem" }}>
                 <div style={{ fontSize: "1.05rem", fontWeight: 700 }}>{order.customerName}</div>
@@ -707,6 +710,16 @@ It goes back to U_DataStatus I in SAP (not released) and waits for approval agai
                       : overall === "fail" ? `System does NOT recommend approving — ${checks.filter((c) => c.status === "fail").map((c) => c.title).join(", ")}.`
                       : `Review needed — ${checks.filter((c) => c.status !== "pass").map((c) => c.title).join(", ")}.`}
                   </div>
+                  {d.totalMismatch && (
+                    <div style={{ padding: "0.6rem 0.75rem", borderRadius: 8, background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA", fontSize: "0.8125rem", fontWeight: 600, marginBottom: "0.75rem" }}>
+                      ⚠ {d.totalMismatch.message}
+                    </div>
+                  )}
+                  {d.editsPending && (
+                    <div style={{ padding: "0.6rem 0.75rem", borderRadius: 8, background: "#FEF3C7", color: "#92400E", fontSize: "0.8125rem", fontWeight: 600, marginBottom: "0.75rem" }}>
+                      ✎ {d.editsPending.message}
+                    </div>
+                  )}
                   {!d.decide.canDecide && (
                     <div style={{ padding: "0.6rem 0.75rem", borderRadius: 8, background: "#F1F5F9", color: "#334155", fontSize: "0.8125rem", fontWeight: 600, marginBottom: "0.75rem" }}>
                       🔒 {d.decide.reason}
@@ -736,7 +749,7 @@ It goes back to U_DataStatus I in SAP (not released) and waits for approval agai
                   <textarea style={{ ...styles.input, width: "100%", minHeight: 70, marginTop: 4, fontFamily: "inherit" }} value={finalNote}
                     onChange={(e) => setFinalNote(e.target.value)} placeholder="Overall comment — shown in the approval history" />
                   <div style={{ display: "flex", gap: 8, marginTop: "0.75rem", flexWrap: "wrap" }}>
-                    <button style={btn("success", busy || !allReviewed || !sapReady || !d.decide.canDecide)} disabled={busy || !allReviewed || !sapReady || !d.decide.canDecide} onClick={() => decide("approved")}>
+                    <button style={btn("success", busy || !allReviewed || !sapReady || !d.decide.canDecide || !!d.editsPending)} disabled={busy || !allReviewed || !sapReady || !d.decide.canDecide || !!d.editsPending} onClick={() => decide("approved")}>
                       {busy ? "Working…" : d.decide.completes
                         ? "✓ Approve & Release SAP"
                         : `✓ Approve stage${sapAs ? ` as ${sapAs}` : ""}`}
@@ -803,14 +816,14 @@ It goes back to U_DataStatus I in SAP (not released) and waits for approval agai
                     {h.method === "bulk" && <><Badge label="Multi-SO" tone="neutral" />{" "}</>}
                     {h.method === "sap" && <><Badge label="In SAP" tone="neutral" />{" "}</>}
                     {h.undone && <><Badge label="Undone" tone="warning" />{" "}</>}
-                    <strong style={h.undone ? { textDecoration: "line-through" } : undefined}>{h.by}</strong>{h.sapUser ? ` (SAP ${h.sapUser})` : ""} · {h.at?.slice(0, 16).replace("T", " ")}
+                    <strong style={h.undone ? { textDecoration: "line-through" } : undefined}>{h.by}</strong>{h.sapUser ? ` (SAP ${h.sapUser})` : ""} · {vnDateTime(h.at)}
                     <div style={{ fontSize: "0.72rem", color: "var(--text-tertiary)", marginTop: 2 }}>
                       {h.stage ?? "Super Admin decision (outside SAP stages)"}{h.superseded ? " · previous round" : ""}
                     </div>
                     {h.notes && <div style={{ marginTop: 4 }}>{h.notes}</div>}
                     {h.undone && (
                       <div style={{ marginTop: 4, padding: "0.35rem 0.5rem", borderRadius: 6, background: "#FEF3C7", color: "#92400E", fontSize: "0.75rem" }}>
-                        ↶ Undone by <strong>{h.undone.by}</strong> · {String(h.undone.at).slice(0, 16).replace("T", " ")}{h.undone.reason ? ` — ${h.undone.reason}` : ""}
+                        ↶ Undone by <strong>{h.undone.by}</strong> · {vnDateTime(h.undone.at)}{h.undone.reason ? ` — ${h.undone.reason}` : ""}
                       </div>
                     )}
                     {h.stepNotes && Object.entries(h.stepNotes).map(([k, v]) => (

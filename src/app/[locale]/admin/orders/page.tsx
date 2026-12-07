@@ -59,6 +59,10 @@ export default function AdminOrdersPage() {
   const [brand, setBrand] = useState("");
   const [customer, setCustomer] = useState("");
   const [docNo, setDocNo] = useState("");
+  // "User" filter: admin_users.id as a string, "" = All; null until the default is known
+  // (own user, System Admin = All) so the first load is already filtered.
+  const [staff, setStaff] = useState<string | null>(null);
+  const [staffUsers, setStaffUsers] = useState<{ id: number; label: string; role: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   // Phones: one card per order instead of the wide table.
@@ -67,9 +71,17 @@ export default function AdminOrdersPage() {
   // Debounce text filters so we don't hammer the API on every keystroke
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = useCallback(async (s: string, b: string, c: string, d: string) => {
+  useEffect(() => {
+    fetch("/api/admin/orders/staff")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { setStaffUsers(d?.users ?? []); setStaff(d?.defaultStaff ?? ""); })
+      .catch(() => setStaff(""));
+  }, []);
+
+  const load = useCallback(async (s: string, b: string, c: string, d: string, u: string) => {
     setIsLoading(true);
     const p = new URLSearchParams({ limit: "50" });
+    if (u) p.set("staff", u);
     if (s) p.set("status", s);
     if (b) p.set("brand", b);
     if (c) p.set("customer", c);
@@ -84,18 +96,25 @@ export default function AdminOrdersPage() {
   // Status pill changes fire immediately; text filters are debounced
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (staff === null) return;
     debounceRef.current = setTimeout(() => {
-      load(status, brand, customer, docNo);
+      load(status, brand, customer, docNo, staff);
     }, 400);
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-  }, [status, brand, customer, docNo, load]);
+  }, [status, brand, customer, docNo, staff, load]);
 
   // A notification just arrived (staff inbox) → refresh the NEW markers.
   useEffect(() => {
-    const onNew = () => load(status, brand, customer, docNo);
+    const onNew = () => { if (staff !== null) load(status, brand, customer, docNo, staff); };
     window.addEventListener(NOTIFICATIONS_EVENT, onNew);
     return () => window.removeEventListener(NOTIFICATIONS_EVENT, onNew);
-  }, [status, brand, customer, docNo, load]);
+  }, [status, brand, customer, docNo, staff, load]);
+
+  // Dropdown options grouped by role (Sales, Admin, Accountant …).
+  const staffGroups = staffUsers.reduce<Record<string, { id: number; label: string }[]>>((g, u) => {
+    (g[u.role] ??= []).push(u);
+    return g;
+  }, {});
 
   const hasFilters = brand || customer || docNo;
 
@@ -111,6 +130,20 @@ export default function AdminOrdersPage() {
 
         {/* ── Text filters ─────────────────────────────────────── */}
         <div className="m-stack" style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+          <select
+            style={{ ...inputStyle, cursor: "pointer" }}
+            value={staff ?? ""}
+            onChange={(e) => setStaff(e.target.value)}
+            title="User — orders this user created, pushed to SAP or approved (within your own data visibility)"
+            aria-label="User"
+          >
+            <option value="">👤 User: All</option>
+            {Object.entries(staffGroups).map(([role, list]) => (
+              <optgroup key={role} label={role}>
+                {list.map((u) => <option key={u.id} value={String(u.id)}>👤 {u.label}</option>)}
+              </optgroup>
+            ))}
+          </select>
           <input
             style={inputStyle}
             placeholder="🔍 Brand"
@@ -264,7 +297,7 @@ export default function AdminOrdersPage() {
         <SelfCreateOrderDialog
           locale={locale}
           onClose={() => setIsCreateOpen(false)}
-          onCreated={() => load(status, brand, customer, docNo)}
+          onCreated={() => load(status, brand, customer, docNo, staff ?? "")}
         />
       )}
     </div>

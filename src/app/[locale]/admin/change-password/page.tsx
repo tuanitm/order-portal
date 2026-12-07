@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { styles, btn } from "../adminUi";
 import { useAdminSession, useStaffBase } from "../layout";
 import { isStrongPassword, WEAK_PASSWORD_ERROR } from "@/lib/passwordPolicy";
+import { vnDateTime } from "@/lib/vnTime";
 
 /**
  * Self-service account settings for the currently logged-in admin (root or
@@ -103,7 +104,7 @@ function SapAccountCard({ kind }: { kind: string }) {
       {saved && (
         <div style={{ fontSize: "0.8125rem", marginBottom: "0.75rem", fontWeight: 600, color: saved.hasPassword ? "#059669" : "#B45309" }}>
           {saved.hasPassword
-            ? `✓ Saved for ${saved.sapUserCode}${saved.updatedAt ? ` · ${saved.updatedAt.slice(0, 16).replace("T", " ")}` : ""}`
+            ? `✓ Saved for ${saved.sapUserCode}${saved.updatedAt ? ` · ${vnDateTime(saved.updatedAt)}` : ""}`
             : saved.sapUserCode ? `No password saved for ${saved.sapUserCode}` : "Not set up yet"}
         </div>
       )}

@@ -333,6 +333,8 @@ export default function AdminOrderDetailPage() {
   const lineCols = useColumnWidths((c) => LINE_COL_WIDTH[c] ?? 100, "imv.orderLines.colWidths");
   const params = useParams<{ id: string; locale: string }>();
   const [order, setOrder] = useState<OrderDetail | null>(null);
+  /** SAP SO total vs this order's (null = not in SAP / couldn't check). */
+  const [sapTotal, setSapTotal] = useState<{ portal: number; sap: number; diff: number; matches: boolean; message: string | null } | null>(null);
   const [lines, setLines] = useState<OrderLine[]>([]);
   // Reason / FOC Price / FOC Total columns only when a line has a reason (Settings → FOC customers).
   const hasReasons = lines.some((l) => !!l.reason_code);
@@ -399,6 +401,7 @@ export default function AdminOrderDetailPage() {
     const loadedLines: OrderLine[] = data.lines || [];
     setOrder(loadedOrder);
     setLines(loadedLines);
+    setSapTotal(data.sapTotal ?? null);
 
     // Load visible warehouses for customer
     let whList: Warehouse[] = [];
@@ -544,6 +547,7 @@ export default function AdminOrderDetailPage() {
   /** Alerts for the result of a push or an Update SAP (approval, stock caps, rejected lines). */
   const showSapResult = (data: Record<string, unknown>) => {
     if (data.dataStatusWarning) alert(String(data.dataStatusWarning));
+    if (data.totalMismatch) alert(`⚠ ${String(data.totalMismatch)}`);
     // An approval template applies — the SO stays I until the stage approves.
     const appr = data.sapApproval as { requestNo: number | null; template: string | null; waitingFor: string[]; portal?: boolean } | null;
     if (appr) {
@@ -758,6 +762,11 @@ export default function AdminOrderDetailPage() {
           {order.sap_outdated_at && (
             <div style={{ fontSize: "0.8125rem", color: "#B45309", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, padding: "0.5rem 0.75rem", marginBottom: "1rem" }}>
               ⚠ Edited in the portal on {fmtTime(order.sap_outdated_at)}{order.edited_by_email ? ` by ${order.edited_by_email}` : ""} — not yet in SAP. Use <strong>Update SAP</strong> to send the changes.
+            </div>
+          )}
+          {sapTotal?.message && !order.sap_outdated_at && (
+            <div style={{ fontSize: "0.8125rem", color: "#B91C1C", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 8, padding: "0.5rem 0.75rem", marginBottom: "1rem", fontWeight: 600 }}>
+              ⚠ {sapTotal.message}
             </div>
           )}
           {(order.sap_updated_at || order.edited_at) && !order.sap_outdated_at && (

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { unreadOrderIds } from "@/lib/staffNotifications";
-import { query } from "@/lib/db/connection";
+import { query, queryOne } from "@/lib/db/connection";
+import { staffFilterKind } from "@/lib/orderStaffFilter";
 import { getCompanyId } from "@/lib/config";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { getOrderAllowedCustomerGroupCodes, orderGroupScopeClause, getAllowedBrandCodes } from "@/lib/adminScope";
@@ -18,6 +19,10 @@ export async function GET(request: NextRequest) {
   const brand    = searchParams.get("brand")    || "";   // partial match on brand name
   const customer = searchParams.get("customer") || "";   // partial match on sap_card_code OR card_name
   const docNo    = searchParams.get("docNo")    || "";   // matches portal order_number OR sap_doc_num OR sap_so_number
+  // "User" filter (admin_users.id; empty = All): orders this staff member created, pushed to SAP
+  // (Admin "confirmed"), or approved in SO Approval (Accountant). Applied ON TOP of the
+  // viewer's own data visibility below — picking a user never widens what the viewer may see.
+  const staffId  = parseInt(searchParams.get("staff") || "", 10);
   const page  = Math.max(1, parseInt(searchParams.get("page")  || "1",  10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "50", 10) || 50));
   const offset = (page - 1) * limit;
@@ -50,6 +55,23 @@ export async function GET(request: NextRequest) {
     whereClauses.push("o.status = ?");
     params.push(status);
     if (["processing", "sap_draft_created", "approved"].includes(status)) whereClauses.push("(o.ar_status IS NULL OR o.ar_status <> 'approved')");
+  }
+  if (Number.isInteger(staffId) && staffId > 0) {
+    // Admin / Sales roles may only pick users of their own level (see staffFilterKind).
+    const sameKind = staffFilterKind(guard.session);
+    if (sameKind) {
+      const picked = await queryOne<{ kind: string }>(
+        `SELECT r.kind FROM admin_users a JOIN admin_roles r ON r.id = a.role_id AND r.company_id = a.company_id WHERE a.company_id = ? AND a.id = ?`,
+        [companyId, staffId]
+      );
+      if (picked?.kind !== sameKind) {
+        return NextResponse.json({ error: `You can only filter by ${sameKind === "admin" ? "Admin" : "Sales"} users` }, { status: 403 });
+      }
+    }
+    whereClauses.push(`(o.created_by_admin_id = ? OR o.sap_pushed_by_admin_id = ? OR o.ar_decided_by = ?
+      OR EXISTS (SELECT 1 FROM so_approvals sa WHERE sa.company_id = o.company_id AND sa.order_id = o.id
+                 AND sa.admin_user_id = ? AND sa.decision = 'approved' AND sa.undone_at IS NULL))`);
+    params.push(staffId, staffId, staffId, staffId);
   }
   if (customer) {
     whereClauses.push("(COALESCE(o.sap_card_code, u.sap_card_code) LIKE ? OR c.card_name LIKE ? OR o.customer_name LIKE ?)");

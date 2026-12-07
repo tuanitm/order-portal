@@ -27,6 +27,7 @@ import { getRefNo } from "@/lib/refNo";
 import { isFocReason, orderLineReasonReady, focLineTotalFor } from "@/lib/orderReasons";
 import { getVatRates } from "@/lib/vatRates";
 import { getSoCustomerFields } from "@/lib/sap-b1/soCustomerFields";
+import { checkSapTotalSafely, sapTotalMismatchMessage } from "@/lib/orderSapTotal";
 
 interface OrderRow {
   id: number;
@@ -84,6 +85,8 @@ interface OrderLineRow {
   id: number;
   sap_item_code: string;
   item_name: string;
+  /** The percent-discount program this line was priced with (chosen by the customer / staff, or the auto-best one). */
+  promotion_code: string | null;
   /** The buy-X-get-Y program the customer chose for this buy line (set at checkout / Self create). */
   giveaway_promotion_code: string | null;
   giveaway_promotion_name: string | null;
@@ -333,7 +336,7 @@ async function POSTHandler(
 
   const allLines = sortOrderLines(await query<OrderLineRow[]>(
     `SELECT ol.id, ol.sap_item_code, ol.item_name, COALESCE(NULLIF(i.item_name_vi, ''), ol.item_name) AS sap_item_name,
-            ol.giveaway_promotion_code, ol.giveaway_promotion_name, ol.quantity, ol.confirm_qty, ol.customer_confirm_status, ol.base_unit_price,
+            ol.promotion_code, ol.giveaway_promotion_code, ol.giveaway_promotion_name, ol.quantity, ol.confirm_qty, ol.customer_confirm_status, ol.base_unit_price,
             ol.is_gift_line, ol.source_line_id, ol.promo_buy_qty, ol.promo_give_qty, i.brand_code, i.vat_group, i.item_tax_class,
             i.item_cat01, i.item_cat02, i.item_cat03, i.item_cat04, i.item_cat05, i.item_cat06
             ${(await orderLineReasonReady()) ? ", ol.reason_code, ol.foc_price, ol.foc_line_total" : ""}
@@ -527,8 +530,20 @@ async function POSTHandler(
    * price, which skips any selling_qty > 1 since it doesn't know the final
    * quantity before checkout. We do, at this point. */
   function bestPromotionDiscount(line: OrderLineRow, confirmQty: number): { pct: number; name: string | null; code: string | null } | null {
+    // The program the line was priced with in the portal wins while it is still valid for this
+    // customer/item/qty — so SAP gets the same % the order shows (and the customer agreed to).
+    // Only when it has ended (or the line has none) does the auto-best pick below apply.
+    if (line.promotion_code) {
+      const chosen = pickPromotion(line, confirmQty, line.promotion_code);
+      if (chosen) return chosen;
+    }
+    return pickPromotion(line, confirmQty, null);
+  }
+
+  function pickPromotion(line: OrderLineRow, confirmQty: number, onlyCode: string | null): { pct: number; name: string | null; code: string | null } | null {
     let best: { priority: number | null; score: number; sellingQty: number; pct: number; name: string | null; code: string | null } | null = null;
     for (const row of promotionDiscountCandidates) {
+      if (onlyCode !== null && row.promotion_code !== onlyCode) continue;
       if (!promoMatchesBp(row, custCode, grp01, grp02, grp03)) continue;
       if (!promoMatchesItem(row, line)) continue;
       const sellingQty = row.selling_qty !== null ? Number(row.selling_qty) : 0;
@@ -1264,17 +1279,22 @@ async function POSTHandler(
       }
     }
 
+    // SAP's own total vs the portal's — flags any pricing difference right away.
+    const totalCheck = t.kind === "order" ? await checkSapTotalSafely(orderId) : null;
+    const totalMismatch = totalCheck && !totalCheck.matches ? sapTotalMismatchMessage(totalCheck) : null;
+    if (totalMismatch) console.warn(`[Admin] Order ${orderNumber} (update): ${totalMismatch}`);
+
     await logAuditEvent({
       actorType: "admin", actorId: staff.adminId, actorLabel: staff.email,
       action: "order_sap_update", entityType: "order", entityId: orderId,
-      details: { orderNumber, warehouseCode, target: t.kind, sapDocEntry: t.docEntry, sapDocNum: docNum, dataStatusWarning, sapApproval, pushedAsSapUser: pushedAs, lines: documentLines.length },
+      details: { orderNumber, warehouseCode, target: t.kind, sapDocEntry: t.docEntry, sapDocNum: docNum, dataStatusWarning, sapApproval, pushedAsSapUser: pushedAs, lines: documentLines.length, totalCheck },
       request,
     });
 
     return NextResponse.json({
       success: true, updated: true, target: t.kind,
       sapDocEntry: t.docEntry, sapDocNum: docNum,
-      dataStatusWarning, sapApproval, pushedAsSapUser: pushedAs,
+      dataStatusWarning, sapApproval, pushedAsSapUser: pushedAs, totalMismatch,
       adjustments, rejectedItems: rejectedLines.map((l) => l.sap_item_code),
     });
   }
@@ -1437,12 +1457,17 @@ async function POSTHandler(
     }));
   }
 
+  // SAP's own total vs the portal's — flags any pricing difference right away.
+  const totalCheck = postSoMode === "sales_order" ? await checkSapTotalSafely(orderId) : null;
+  const totalMismatch = totalCheck && !totalCheck.matches ? sapTotalMismatchMessage(totalCheck) : null;
+  if (totalMismatch) console.warn(`[Admin] Order ${orderNumber}: ${totalMismatch}`);
+
   await logAuditEvent({
     actorType: "admin", actorId: guard.session.adminId, actorLabel: guard.session.email,
     action: "order_confirm", entityType: "order", entityId: orderId,
     details: {
       orderNumber, warehouseCode, postSoMode,
-      sapDocEntry: sapResult.DocEntry, sapDocNum: sapResult.DocNum, sapSoNumber, dataStatusWarning, sapApproval, pushedAsSapUser: pushedAs,
+      sapDocEntry: sapResult.DocEntry, sapDocNum: sapResult.DocNum, sapSoNumber, dataStatusWarning, sapApproval, pushedAsSapUser: pushedAs, totalCheck,
     },
     request,
   });
@@ -1453,6 +1478,8 @@ async function POSTHandler(
     sapDocNum: sapResult.DocNum,
     sapSoNumber,
     dataStatusWarning,
+    // SAP's total differs from the portal's (null = matches / not checked).
+    totalMismatch,
     // SAP approval request opened by the C update (null = no approval needed in SAP).
     sapApproval,
     // The SAP user the Sales Order was created and updated as.

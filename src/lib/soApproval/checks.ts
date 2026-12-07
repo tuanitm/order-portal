@@ -7,6 +7,7 @@ import { AR_AGING_BUCKETS, AR_AGING_BUCKET_LABELS } from "@/lib/hana/arAgingQuer
 import { freeQtyFor } from "@/lib/adminOrderCreate";
 import type { ArSummary } from "@/lib/soApproval/sapData";
 import type { ProductWithPricing } from "@/types/product";
+import { isFocReason, orderLineReasonReady } from "@/lib/orderReasons";
 
 /**
  * The Accountant's five top-down checks for one portal Sales Order:
@@ -64,6 +65,8 @@ interface OrderLineRow {
   giveaway_promotion_name: string | null;
   promo_buy_qty: number | null;
   promo_give_qty: number | null;
+  /** Line Reason (SAP U_Reason) — 302001-3 = FOC, sold at price 0 on purpose. */
+  reason_code?: string | null;
 }
 
 const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
@@ -119,7 +122,7 @@ export async function loadSapSoForChecks(docEntry: number): Promise<OrderForChec
   if (!hdr) return null;
   const raw = await queryHana<Record<string, unknown>>(
     `SELECT L."LineNum", L."ItemCode", L."Dscription", L."Quantity", L."PriceBefDi", L."DiscPrcnt", L."Price", L."WhsCode",
-            L."U_PM_Type", L."U_PM_BaseLine", L."U_PM_DiscPercent", L."U_CTKM", L."U_CTKM_NAME"
+            L."U_PM_Type", L."U_PM_BaseLine", L."U_PM_DiscPercent", L."U_CTKM", L."U_CTKM_NAME", L."U_Reason"
        FROM ${s}."RDR1" L WHERE L."DocEntry" = ${Number(docEntry)} ORDER BY L."LineNum"`
   );
   const type = (l: Record<string, unknown>) => String(l.U_PM_Type ?? "").trim();
@@ -131,6 +134,7 @@ export async function loadSapSoForChecks(docEntry: number): Promise<OrderForChec
       quantity: n(l.Quantity), base_unit_price: n(l.Price), unit_price: n(l.Price), is_gift_line: 0, source_line_id: null,
       period_disc_pct: n(l.DiscPrcnt), contract_disc_pct: 0, promo_disc_pct: 0, promotion_code: null, promotion_name: null,
       giveaway_promotion_code: null, giveaway_promotion_name: null, promo_buy_qty: null, promo_give_qty: null,
+      reason_code: l.U_Reason ? String(l.U_Reason).trim() : null,
     };
     byBase.set(lineNo(l.U_PM_BaseLine) ?? i, row);
     return row;
@@ -242,6 +246,7 @@ export async function runApprovalChecks(order: OrderForChecks, ar: ArSummary | n
     `SELECT id, sap_item_code, item_name, quantity, base_unit_price, unit_price, is_gift_line, source_line_id,
             period_disc_pct, contract_disc_pct, promo_disc_pct, promotion_code, promotion_name,
             giveaway_promotion_code, giveaway_promotion_name, promo_buy_qty, promo_give_qty
+            ${(await orderLineReasonReady()) ? ", reason_code" : ""}
        FROM order_lines WHERE company_id = ? AND order_id = ? ORDER BY id`,
     [getCompanyId(), order.id]
   );
@@ -269,9 +274,29 @@ export async function runApprovalChecks(order: OrderForChecks, ar: ArSummary | n
 }
 
 function priceCheck(sold: OrderLineRow[], pricing: Map<string, ProductWithPricing>, sapPrices: Map<string, { price: number | null; service: boolean }> = new Map()): CheckResult {
+  const isFoc = (l: OrderLineRow) => isFocReason(l.reason_code);
+  // FOC lines must be at selling price 0 — not compared with the price list, but any other price fails.
+  const focPrice = (l: OrderLineRow) => r2(Math.max(Math.abs(n(l.base_unit_price)), Math.abs(n(l.unit_price))));
+  const focRow = (l: OrderLineRow) => {
+    const price = focPrice(l);
+    return price === 0
+      ? { item: l.sap_item_code, name: l.item_name, qty: l.quantity, order: 0, standard: `FOC (${l.reason_code}) — price 0, not price-checked`, diff: null, _status: "pass" as CheckStatus }
+      : { item: l.sap_item_code, name: l.item_name, qty: l.quantity, order: price, standard: `FOC (${l.reason_code}) — must be 0`, diff: price, _status: "fail" as CheckStatus };
+  };
+  if (sold.length > 0 && sold.every(isFoc)) {
+    const rows = sold.map(focRow);
+    const bad = rows.filter((r) => r._status === "fail").length;
+    return result("price", bad ? "fail" : "pass",
+      bad ? `FOC Sales Order — ${bad} of ${rows.length} FOC line(s) have an order price other than 0. FOC lines must be free of charge.`
+        : `FOC Sales Order — all ${rows.length} line(s) are free of charge (selling price 0), so the Standard Price check is skipped.`,
+      [{ key: "item", label: "Item" }, { key: "name", label: "Name" }, { key: "qty", label: "Qty", align: "right" },
+       { key: "order", label: "Order price", align: "right" }, { key: "standard", label: "Standard" }, { key: "diff", label: "Diff", align: "right" }],
+      rows);
+  }
   const rows: CheckResult["rows"] = sold.map((l) => {
     const p = pricing.get(l.sap_item_code);
     const orderPrice = r2(channelPrice(n(l.base_unit_price), n(l.period_disc_pct)));
+    if (isFoc(l)) return focRow(l);
     if (!p) {
       // Not in the portal's catalog (item group outside the portal's Item Groups, or unpriced there):
       // compare with the customer's price list in SAP instead.

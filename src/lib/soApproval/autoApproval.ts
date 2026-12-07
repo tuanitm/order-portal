@@ -271,6 +271,16 @@ export async function runAutoApproval(adminUserId: number, trigger: "schedule" |
           await writeLog(adminUserId, runId, { ...head, outcome: "skipped", reason: "Not visible to this user any more.", checks });
           continue;
         }
+        if (d.totalMismatch) {
+          counts.skipped++;
+          await writeLog(adminUserId, runId, { ...head, outcome: "skipped", reason: `Not auto-approved — ${d.totalMismatch.message}`, checks });
+          continue;
+        }
+        if (d.editsPending) {
+          counts.skipped++;
+          await writeLog(adminUserId, runId, { ...head, outcome: "skipped", reason: d.editsPending.message, checks });
+          continue;
+        }
         if (!d.decide.canDecide) {
           counts.skipped++;
           await writeLog(adminUserId, runId, { ...head, outcome: "skipped", reason: d.decide.reason ?? "Not waiting for this user's decision.", checks });

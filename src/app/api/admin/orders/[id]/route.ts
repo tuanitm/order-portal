@@ -9,6 +9,7 @@ import { isOrderInAdminScope } from "@/lib/adminScope";
 import { getVatRates } from "@/lib/vatRates";
 import { getOrderReasons } from "@/lib/orderReasons";
 import { audited } from "@/lib/auditLog";
+import { checkSapTotalSafely, sapTotalMismatchMessage } from "@/lib/orderSapTotal";
 
 // 'cancelled' is deliberately excluded — cancelling can mean deleting the
 // order's SAP Draft Sales Order too, so it only ever goes through the
@@ -72,9 +73,13 @@ export async function GET(
     return { ...l, vat_rate: l.vat_group ? vatRates.get(l.vat_group) ?? null : null, reason_name: reason ? reasonNames.get(reason) ?? null : null };
   });
 
+  // SAP SO total vs the portal's (live from HANA) — the page warns when they differ.
+  const totalCheck = (order as { sap_doc_entry?: number | null }).sap_doc_entry ? await checkSapTotalSafely(orderId) : null;
+  const sapTotal = totalCheck ? { ...totalCheck, message: totalCheck.matches ? null : sapTotalMismatchMessage(totalCheck) } : null;
+
   // Opened → this order's NEW marker / inbox notifications (approved / rejected …) are read.
   if (guard.session.adminId) await markNotificationsRead(guard.session.adminId, { orderId }).catch(() => undefined);
-  return NextResponse.json({ order, lines });
+  return NextResponse.json({ order, lines, sapTotal });
 }
 
 /** PATCH /api/admin/orders/[id] — update status. Body: { status: string } */

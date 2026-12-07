@@ -21,6 +21,7 @@ import {
   getSoApprovalRequests, progressFromRequest, arStatusOf, myPendingLine, approvalCompletes, searchSoApprovals,
   getSoScopeFacts, getSoLinesForDisplay, searchSoHeaders, type SoDisplayLine, type SapApprovalRequest, type SoApprovalListRow,
 } from "@/lib/soApproval/sapApprovalRequests";
+import { checkSapTotalSafely, sapTotalMismatchMessage } from "@/lib/orderSapTotal";
 
 /**
  * SO Approval (AR / Credit Control) — SAP's own Sales Order approval
@@ -681,6 +682,11 @@ export interface ApprovalDetail {
   undo: UndoInfo;
   /** The approval was undone earlier. */
   reopened: boolean;
+  /** The portal order was edited after its push and "Update SAP" hasn't sent the edits yet —
+   * approving now would approve the old SAP version, so Approve is refused until then. */
+  editsPending: { at: string; by: string | null; message: string } | null;
+  /** SAP's SO total (before VAT) differs from the portal order's — SAP priced it differently. */
+  totalMismatch: { portal: number; sap: number; diff: number; message: string } | null;
   sapSession: { sapUser: string; expiresAt: number } | null;
   sapAccount: { hasPassword: boolean; updatedAt: string | null };
   sapUserCode: string | null;
@@ -725,23 +731,27 @@ export async function getApprovalDetail(session: AdminSession, docEntry: number,
   const po = await queryOne<{
     id: number; order_number: string; ar_status: ArStatus | null; created_at: string; warehouse_code: string | null;
     mst_code: string | null; contact_phone: string | null; delivery_address: string | null; supervisor_name: string | null; created_by: string | null;
+    sap_outdated_at: string | null; edited_by: string | null;
   }>(
     `SELECT o.id, o.order_number, o.ar_status, o.created_at, o.warehouse_code, c.mst_code, o.contact_phone, o.delivery_address,
-            o.supervisor_name, COALESCE(a.full_name, a.userid) AS created_by
+            o.supervisor_name, COALESCE(a.full_name, a.userid) AS created_by,
+            o.sap_outdated_at, COALESCE(e.full_name, e.userid) AS edited_by
        FROM orders o
        LEFT JOIN users u ON u.company_id = o.company_id AND u.id = o.user_id
        LEFT JOIN customers c ON c.company_id = o.company_id AND c.sap_card_code = COALESCE(o.sap_card_code, u.sap_card_code)
        LEFT JOIN admin_users a ON a.company_id = o.company_id AND a.id = o.created_by_admin_id
+       LEFT JOIN admin_users e ON e.company_id = o.company_id AND e.id = o.edited_by_admin_id
       WHERE o.company_id = ? AND o.sap_doc_entry = ?
       ORDER BY o.id DESC LIMIT 1`,
     [companyId, docEntry]
   );
   if (po && req) await syncPortalStatus(po, liveStatus);
 
-  const [sap, arMap, lines] = await Promise.all([
+  const [sap, arMap, lines, totalCheck] = await Promise.all([
     getSapSoHeaders([docEntry]).then((m) => m.get(docEntry) ?? null).catch(() => null),
     getArSummaries([facts.cardCode], true, brands).catch(() => null),
     getSoLinesForDisplay(docEntry),
+    po && !po.sap_outdated_at ? checkSapTotalSafely(po.id) : Promise.resolve(null),
   ]);
   const ar = arMap?.get(facts.cardCode) ?? null;
 
@@ -796,11 +806,31 @@ export async function getApprovalDetail(session: AdminSession, docEntry: number,
       : req && ro ? decideInfoReopened(me, req, ro, progress) : decideInfo(session, me, req, progress),
     undo: await undoInfoFor(session, me, docEntry, fa),
     reopened: !!ro || history.some((h) => h.undone_at),
+    totalMismatch: totalCheck && !totalCheck.matches
+      ? { portal: totalCheck.portal, sap: totalCheck.sap, diff: totalCheck.diff, message: sapTotalMismatchMessage(totalCheck) } : null,
+    editsPending: po?.sap_outdated_at ? { at: po.sap_outdated_at, by: po.edited_by, message: editsPendingMessage(po.sap_outdated_at, po.edited_by) } : null,
     sapSession: session.adminId ? getUserSapSession(session.adminId) : null,
     sapAccount: session.adminId ? await getSapCredentialStatus(session.adminId).then((c) => ({ hasPassword: c.hasPassword, updatedAt: c.updatedAt })) : { hasPassword: false, updatedAt: null },
     sapUserCode: me,
     arBrands: brands === null ? null : [...brands].sort(),
   };
+}
+
+function editsPendingMessage(at: string | Date, by: string | null): string {
+  const when = new Date(at).toLocaleString("en-GB", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return `This order was edited in the portal (${when}${by ? ` by ${by}` : ""}) and the changes are not in SAP yet. `
+    + `It can't be approved until the creator clicks "Update SAP" on the order — otherwise the old SAP version would be approved.`;
+}
+
+/** The portal order behind this SO has edits not yet sent to SAP (see ApprovalDetail.editsPending). */
+async function editsPendingFor(docEntry: number): Promise<string | null> {
+  const r = await queryOne<{ sap_outdated_at: string | null; edited_by: string | null }>(
+    `SELECT o.sap_outdated_at, COALESCE(e.full_name, e.userid) AS edited_by
+       FROM orders o LEFT JOIN admin_users e ON e.company_id = o.company_id AND e.id = o.edited_by_admin_id
+      WHERE o.company_id = ? AND o.sap_doc_entry = ? ORDER BY o.id DESC LIMIT 1`,
+    [getCompanyId(), docEntry]
+  );
+  return r?.sap_outdated_at ? editsPendingMessage(r.sap_outdated_at, r.edited_by) : null;
 }
 
 export class DecisionError extends Error {
@@ -895,6 +925,10 @@ async function decideApprovalCore(
 ): Promise<DecisionResult> {
   if (!session.adminId) throw new DecisionError("No staff account", 403);
   if (!(await soInScope(session, docEntry))) throw new DecisionError("Sales Order not found", 404);
+  if (decision === "approved") {
+    const pending = await editsPendingFor(docEntry);
+    if (pending) throw new DecisionError(pending, 409, "edits_pending");
+  }
   const companyId = getCompanyId();
   const me = await mySapUserCode(session);
   const req = await requestFor(docEntry);
