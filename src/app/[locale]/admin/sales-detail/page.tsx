@@ -20,18 +20,23 @@ interface Data {
   totals: { lines: number; docs: number; customers: number; salesAmt: number; qtySale: number; qtyPromo: number; focAmt: number };
   brands: { brand: string; name: string | null; lines: number; qtySale: number; qtyPromo: number; salesAmt: number; focAmt: number }[];
   columns: Column[]; rows: Row[]; truncated: boolean; maxRows: number;
-  options: { grp1: Opt[]; grp2: Opt[]; grp3: Opt[]; brands: Opt[] };
+  options: {
+    grp1: Opt[]; brands: Opt[];
+    /** User role → its users (only staff with an SAP employee code). */
+    roles: { id: number; name: string; users: { id: number; label: string; code: string }[] }[];
+    supervisors: Opt[];
+  };
   scope: { limited: boolean; brands: string[]; channels: string[] };
 }
 
 /** The columns shown by default; "All columns" shows every column of the query. */
 const KEY_COLUMNS = ["BillDate", "GpType", "Invoice No", "SONo", "BrandCode", "CustCode", "CustName", "InvCode", "InvName", "Unit",
-  "QtySale", "QtyPromo", "BasePrice", "StdDisc", "CtDisc", "PromoCode", "PromoDisc", "SalesPrice", "SalesAmt", "FOCAmt", "WH.Code", "SMName"];
+  "QtySale", "QtyPromo", "BasePrice", "StdDisc", "CtDisc", "PromoCode", "PromoDisc", "SalesPrice", "SalesAmt", "FOCAmt", "WH.Code", "SMName", "SupName"];
 
 /** Starting column widths (px); others: names / notes 220, numbers 100, the rest 110. */
 const DEFAULT_WIDTH: Record<string, number> = {
   BillDate: 92, GpType: 130, "Invoice No": 115, SONo: 120, BrandCode: 70, CustCode: 105, CustName: 240, InvCode: 105, InvName: 280,
-  Unit: 60, QtySale: 80, QtyPromo: 80, StdDisc: 85, CtDisc: 85, PromoDisc: 85, TaxRate: 70, PromoCode: 115, SalesAmt: 120, "WH.Code": 70, SMName: 180,
+  Unit: 60, QtySale: 80, QtyPromo: 80, StdDisc: 85, CtDisc: 85, PromoDisc: 85, TaxRate: 70, PromoCode: 115, SalesAmt: 120, "WH.Code": 70, SMName: 180, SupName: 200,
 };
 const NUMERIC_KEYS = new Set(["QtySale", "QtyPromo", "BasePrice", "StdDisc", "CtDisc", "PromoDisc", "TaxRate", "SalesPrice", "SalesAmt", "FOCPrice", "FOCAmt"]);
 
@@ -54,7 +59,7 @@ function Tile({ title, value, hint }: { title: string; value: string; hint?: str
 
 export default function SalesDetailPage() {
   const now = new Date();
-  const blank = { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now), grp1: "", grp2: "", grp3: "", brand: "", card: "" };
+  const blank = { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now), grp1: "", who: "", sup: "", brand: "", card: "" };
   const [f, setF] = useState(blank);             // typed
   const [applied, setApplied] = useState(blank); // searched
   const [data, setData] = useState<Data | null>(null);
@@ -113,7 +118,7 @@ export default function SalesDetailPage() {
     const q = search.trim().toLowerCase();
     const list = data?.rows ?? [];
     if (!q) return list;
-    return list.filter((r) => ["CustCode", "CustName", "InvCode", "InvName", "Invoice No", "SONo", "PromoCode", "SMName"].some((k) => String(r[k] ?? "").toLowerCase().includes(q)));
+    return list.filter((r) => ["CustCode", "CustName", "InvCode", "InvName", "Invoice No", "SONo", "PromoCode", "SMName", "SupName"].some((k) => String(r[k] ?? "").toLowerCase().includes(q)));
   }, [data, search]);
 
   // Wide table: a scrollbar floating at the bottom of the window, and columns resizable by their header edge
@@ -125,10 +130,27 @@ export default function SalesDetailPage() {
   const field = (title: string, el: React.ReactNode, width: number) => (
     <label style={{ display: "grid", gap: 4, width }}><span style={label}>{title}</span>{el}</label>
   );
-  const select = (key: "grp1" | "grp2" | "grp3" | "brand", list: Opt[] | undefined) => (
+  const select = (key: "grp1" | "brand", list: Opt[] | undefined) => (
     <select style={input} value={f[key]} onChange={(e) => run({ ...f, [key]: e.target.value })}>
       <option value="">All</option>
       {list?.map((o) => <option key={o.code} value={o.code}>{o.code}{o.name ? ` — ${o.name}` : ""}</option>)}
+    </select>
+  );
+  // User role → User, as one hierarchy: a role row (all its users) with its users indented under it.
+  const whoSelect = (
+    <select style={input} value={f.who} onChange={(e) => run({ ...f, who: e.target.value })}
+      title="Lines whose Salesman or Sales supervisor is this user (their SAP employee code), or any user of this role">
+      <option value="">All users</option>
+      {data?.options.roles?.map((r) => [
+        <option key={`r${r.id}`} value={`r:${r.id}`} style={{ fontWeight: 700 }}>▸ {r.name} (all)</option>,
+        ...r.users.map((u) => <option key={`u${u.id}`} value={`u:${u.id}`}>{"    "}└ {u.label}</option>),
+      ])}
+    </select>
+  );
+  const supSelect = (
+    <select style={input} value={f.sup} onChange={(e) => run({ ...f, sup: e.target.value })} title="Sales supervisor on the invoice / credit memo (U_CusSEL04)">
+      <option value="">All supervisors</option>
+      {data?.options.supervisors?.map((o) => <option key={o.code} value={o.code}>{o.name || o.code}</option>)}
     </select>
   );
   const th = (c?: Column): CSSProperties => ({ ...styles.th, ...resizableTh, padding: "0.45rem 0.6rem", textAlign: c?.numeric ? "right" : "left" });
@@ -157,8 +179,8 @@ export default function SalesDetailPage() {
           {field("Bill date from", <input type="date" style={input} value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />, 145)}
           {field("Bill date to", <input type="date" style={input} value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />, 145)}
           {field("Channel", select("grp1", data?.options.grp1), 130)}
-          {field("Customer group 2", select("grp2", data?.options.grp2), 150)}
-          {field("Customer group 3", select("grp3", data?.options.grp3), 150)}
+          {field("User role - User", whoSelect, 210)}
+          {field("Sales supervisor", supSelect, 230)}
           {field("Brand", select("brand", data?.options.brands), 130)}
           {field("Customer code", <input style={input} placeholder="All" value={f.card} onChange={(e) => setF({ ...f, card: e.target.value.trim() })} />, 140)}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -208,7 +230,7 @@ export default function SalesDetailPage() {
         <div style={styles.card}>
           {data && data.totals.lines > 0 && (
             <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap", padding: "0.75rem 1rem", borderBottom: "1px solid var(--color-gray-200, #E2E8F0)" }}>
-              <input style={{ ...styles.input, flex: "1 1 280px" }} placeholder="🔍 Customer, item, invoice, SO, PM code or salesman" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <input style={{ ...styles.input, flex: "1 1 280px" }} placeholder="🔍 Customer, item, invoice, SO, PM code, salesman or supervisor" value={search} onChange={(e) => setSearch(e.target.value)} />
               <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "0.8125rem" }}>
                 <input type="checkbox" checked={allColumns} onChange={(e) => setAllColumns(e.target.checked)} /> All columns
               </label>

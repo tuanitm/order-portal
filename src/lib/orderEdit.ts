@@ -346,6 +346,7 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
     }
     if (input.supervisor !== undefined) {
       const code = input.supervisor ? String(input.supervisor) : null;
+      if (!code) throw new OrderEditError("Select a Sales supervisor — it is required");
       const row = code ? await queryOne<{ code: string; name: string | null }>(`SELECT code, name FROM sales_supervisors WHERE company_id = ? AND code = ?`, [companyId, code]) : null;
       if (code && !row) throw new OrderEditError(`Sales supervisor ${code} not found`);
       set("supervisor_code", row?.code ?? null);

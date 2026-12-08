@@ -1,4 +1,6 @@
-import { callHanaProcedure } from "@/lib/hana/client";
+import { callHanaProcedure, queryHana, getHanaSchema } from "@/lib/hana/client";
+import { query } from "@/lib/db/connection";
+import { getCompanyId } from "@/lib/config";
 import { getAllowedCustomerGroupCodes, getAllowedItemGroupCodes, getAllowedBrandCodes, getConfigCustomerGroupCodes, getConfigItemGroupCodes } from "@/lib/adminScope";
 import { getAdminWarehouseCodes } from "@/lib/adminWarehouses";
 import type { AdminSession } from "@/lib/auth/adminSession";
@@ -38,7 +40,9 @@ export const SALES_DETAIL_COLUMNS: [string, string][] = [
   ["QtySale", "Qty sale"], ["QtyPromo", "Qty promo"], ["BasePrice", "Base price"], ["StdDisc", "STD disc %"], ["CtDisc", "CT disc %"],
   ["PromoCode", "PM code"], ["PromoDisc", "PM disc %"], ["TaxRate", "Tax %"], ["SalesPrice", "Sales price"], ["SalesAmt", "Sales amount"],
   ["WH.Code", "Whs"], ["WH.Name", "Whs name"], ["Remarks", "Remarks"], ["InvNotes", "Notes (Invoice)"], ["Note2", "Note 2"],
-  ["SMCode", "Salesman"], ["SMName", "Salesman name"], ["Addrcode", "Address code"], ["AddrName", "Address"], ["AddrName2", "Address 2"],
+  ["SMCode", "Salesman"], ["SMName", "Salesman name"],
+  // Portal additions: the document's Sales supervisor (OINV / ORIN U_CusSEL04; none on journal entries).
+  ["SupCode", "Supervisor"], ["SupName", "Supervisor name"], ["Addrcode", "Address code"], ["AddrName", "Address"], ["AddrName2", "Address 2"],
   ["AreaCode", "Area"], ["AreaName", "Area name"], ["ProvinceCode", "Province"], ["ProvinceName", "Province name"],
   ["Reference No.", "Reference no"], ["CINo", "CI no"], ["FOCPrice", "FOC price"], ["FOCAmt", "FOC amount"], ["Reason", "Reason"],
   ["AccNo", "Acc no"], ["Interco", "Interco"], ["SysType", "Sys type"],
@@ -133,8 +137,37 @@ export async function querySalesDetail(o: SalesDetailOptions): Promise<SalesDeta
       }
       return out;
     });
+  await addSupervisors(rows);
   // BillDate comes back as text "dd/MM/yyyy" — sort on yyyyMMdd, then Doc Internal (the query's ORDER BY).
   const ymd = (v: unknown) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(String(v ?? "")); return m ? `${m[3]}${m[2]}${m[1]}` : String(v ?? ""); };
   rows.sort((a, b) => ymd(a.BillDate).localeCompare(ymd(b.BillDate)) || String(a["Doc Internal"] ?? "").localeCompare(String(b["Doc Internal"] ?? "")));
   return rows;
+}
+
+/**
+ * Fills SupCode / SupName: the Sales supervisor (U_CusSEL04) on the A/R invoice or credit memo
+ * header, matched by the report's "Doc Internal" (= U_DocNo). Journal entries have none.
+ */
+async function addSupervisors(rows: SalesDetailRow[]): Promise<void> {
+  const docs = [...new Set(rows.map((r) => r["Doc Internal"]).filter((d): d is string => typeof d === "string" && /^AR[RC]/.test(d)))];
+  const sup = new Map<string, string>();
+  const s = `"${getHanaSchema()}"`;
+  const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
+  for (let i = 0; i < docs.length; i += 900) {
+    const part = docs.slice(i, i + 900).map(lit).join(",");
+    for (const table of ["OINV", "ORIN"]) {
+      const found = await queryHana<{ U_DocNo: string; U_CusSEL04: string | null }>(
+        `SELECT "U_DocNo", "U_CusSEL04" FROM ${s}."${table}" WHERE "U_DocNo" IN (${part}) AND "U_CusSEL04" IS NOT NULL AND "U_CusSEL04" <> ''`
+      );
+      for (const f of found) if (!sup.has(f.U_DocNo)) sup.set(f.U_DocNo, String(f.U_CusSEL04).trim());
+    }
+  }
+  const names = new Map((await query<{ code: string; name: string | null }[]>(
+    `SELECT code, name FROM sales_supervisors WHERE company_id = ?`, [getCompanyId()]
+  ).catch(() => [])).map((x) => [x.code, x.name]));
+  for (const r of rows) {
+    const code = sup.get(String(r["Doc Internal"] ?? "")) ?? null;
+    r.SupCode = code;
+    r.SupName = code ? names.get(code) ?? code : null;
+  }
 }

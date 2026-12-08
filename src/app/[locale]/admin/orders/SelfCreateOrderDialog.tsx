@@ -835,6 +835,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
 
   const create = async () => {
     if (!detail || !canCreate) return;
+    if (!supervisor) {
+      setError({ text: "Select a Sales supervisor — it is required" });
+      return;
+    }
     if (!editOrder && minDate && soDate < minDate) {
       setError({ text: `SO date can't be before today (${minDate.split("-").reverse().join("/")}) — back dates are off in Settings` });
       return;
@@ -1065,9 +1069,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
 
                   {/* Supervisor */}
                   <div style={{ width: HEADER_SMALL_W }}>
-                    <span style={label}>Sales supervisor</span>
-                    <select style={field} value={supervisor} disabled={!detail} onChange={(e) => setSupervisor(e.target.value)}>
-                      <option value="">— None —</option>
+                    <span style={label}>Sales supervisor <span style={{ color: "#DC2626" }}>*</span></span>
+                    <select style={{ ...field, ...(detail && !supervisor ? { borderColor: "#DC2626" } : null) }} value={supervisor} disabled={!detail} required
+                      onChange={(e) => setSupervisor(e.target.value)}>
+                      <option value="">— Select —</option>
                       {detail?.supervisors.map((s) => <option key={s.code} value={s.code}>{s.name || s.code}</option>)}
                     </select>
                     {!editOrder && c && c.supervisor_code && supervisor === c.supervisor_code && <div style={hint}>Customer&apos;s default in SAP</div>}

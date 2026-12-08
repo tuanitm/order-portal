@@ -119,6 +119,9 @@ async function POSTHandler(request: NextRequest) {
   if (billTo && !billing) return NextResponse.json({ error: `Bill-to address "${billTo}" not found for this customer` }, { status: 400 });
   if (shipTo && !shipping) return NextResponse.json({ error: `Ship-to address "${shipTo}" not found for this customer` }, { status: 400 });
 
+  if (!supervisor || !String(supervisor).trim()) {
+    return NextResponse.json({ error: "Select a Sales supervisor — it is required" }, { status: 400 });
+  }
   const supervisorRow = supervisor
     ? await queryOne<{ code: string; name: string | null }>(
         `SELECT code, name FROM sales_supervisors WHERE company_id = ? AND code = ?`, [companyId, supervisor])

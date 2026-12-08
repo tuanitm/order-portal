@@ -110,6 +110,7 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
   }
   if (body.supervisor !== undefined) {
     const code = body.supervisor ? String(body.supervisor) : null;
+    if (!code) return NextResponse.json({ error: "Select a Sales supervisor — it is required" }, { status: 400 });
     const row = code ? await queryOne<{ code: string; name: string | null }>(`SELECT code, name FROM sales_supervisors WHERE company_id = ? AND code = ?`, [companyId, code]) : null;
     if (code && !row) return NextResponse.json({ error: `Sales supervisor ${code} not found` }, { status: 400 });
     set("supervisor_code", row?.code ?? null);

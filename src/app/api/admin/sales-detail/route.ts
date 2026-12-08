@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { getConfigItemGroupCodes } from "@/lib/adminScope";
-import { query } from "@/lib/db/connection";
+import { query, queryOne } from "@/lib/db/connection";
+import { staffFilterKind } from "@/lib/orderStaffFilter";
 import { getCompanyId } from "@/lib/config";
 import { querySalesDetail, SALES_DETAIL_COLUMNS, SALES_DETAIL_NUMERIC, type SalesDetailRow, salesDetailScope } from "@/lib/hana/salesDetailQuery";
 
@@ -17,7 +18,11 @@ import { querySalesDetail, SALES_DETAIL_COLUMNS, SALES_DETAIL_NUMERIC, type Sale
  * Warehouses when the role has any (see salesDetailScope).
  *
  *   ?from=YYYY-MM-DD&to=YYYY-MM-DD   bill date range ([%0] / [%1]; at most 92 days)
- *   ?grp1= ?grp2= ?grp3=             OCRD.U_CusGrp01/02/03 ([%2]..[%4])
+ *   ?grp1=                           channel = OCRD.U_CusGrp01 ([%2])
+ *   ?who=r:<roleId> | u:<adminId>    User role / User: lines whose Salesman (SMCode) or document
+ *                                    Sales supervisor (U_CusSEL04) is the SAP employee code
+ *                                    (admin_users.owner_code) of that user / any user of that role
+ *   ?sup=<code>                      Sales supervisor (document U_CusSEL04)
  *   ?brand=D1                        brand = level-1 product group (config itemGroup)
  *   ?card=GTNO1904                   customer ([%6])
  *   ?format=xlsx                     → every row and every column of the query, as Excel
@@ -46,7 +51,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: `Choose at most ${MAX_DAYS} days (for longer periods, export month by month)` }, { status: 400 });
   }
   const code = /^[\w.-]{1,50}$/;
-  const grp1 = clean(sp.get("grp1"), code), grp2 = clean(sp.get("grp2"), code), grp3 = clean(sp.get("grp3"), code);
+  const grp1 = clean(sp.get("grp1"), code), grp2 = "", grp3 = "";
+  const who = clean(sp.get("who"), /^[ru]:\d{1,9}$/), sup = clean(sp.get("sup"), code);
   const brand = clean(sp.get("brand"), code), card = clean(sp.get("card"), code);
   const format = sp.get("format");
 
@@ -66,10 +72,37 @@ export async function GET(request: NextRequest) {
       cache.set(key, hit);
       for (const [k, v] of cache) if (Date.now() - v.at >= CACHE_MS) cache.delete(k);
     }
-    const rows = hit.rows;
+    // User role / User and Supervisor: filters on the cached lines (they never widen the data permission above).
+    const companyId = getCompanyId();
+    const sameKind = staffFilterKind(guard.session);
+    let whoCodes: Set<string> | null = null;
+    let whoLabel = "";
+    if (who) {
+      const id = Number(who.slice(2));
+      if (sameKind) {
+        const k = await queryOne<{ kind: string }>(
+          who.startsWith("r:")
+            ? `SELECT kind FROM admin_roles WHERE company_id = ? AND id = ?`
+            : `SELECT r.kind FROM admin_users a JOIN admin_roles r ON r.id = a.role_id AND r.company_id = a.company_id WHERE a.company_id = ? AND a.id = ?`,
+          [companyId, id]);
+        if (k?.kind !== sameKind) return NextResponse.json({ error: "You can only filter by users of your own role level" }, { status: 403 });
+      }
+      const users = await query<{ owner_code: string | null; label: string }[]>(
+        `SELECT a.owner_code, COALESCE(NULLIF(a.full_name, ''), a.userid) AS label FROM admin_users a
+          WHERE a.company_id = ? AND a.is_active = 1 AND ${who.startsWith("r:") ? "a.role_id = ?" : "a.id = ?"}`,
+        [companyId, id]
+      );
+      whoCodes = new Set(users.map((u) => (u.owner_code || "").trim()).filter(Boolean));
+      whoLabel = who.startsWith("r:")
+        ? `Role ${(await query<{ name: string }[]>(`SELECT name FROM admin_roles WHERE company_id = ? AND id = ?`, [companyId, id]))[0]?.name ?? id}`
+        : `User ${users[0]?.label ?? id}`;
+    }
+    const rows = hit.rows.filter((r) =>
+      (!whoCodes || whoCodes.has(String(r.SMCode ?? "")) || whoCodes.has(String(r.SupCode ?? "")))
+      && (!sup || r.SupCode === sup));
 
     if (format === "xlsx") {
-      const filters = [`Bill date ${from} → ${to}`, grp1 && `Channel ${grp1}`, grp2 && `Group 2 ${grp2}`, grp3 && `Group 3 ${grp3}`,
+      const filters = [`Bill date ${from} → ${to}`, grp1 && `Channel ${grp1}`, whoLabel, sup && `Supervisor ${sup}`,
         brand && `Brand ${brand}`, card && `Customer ${card}`, !guard.session.isSuperAdmin && "Limited to your data permissions"].filter(Boolean).join(" · ");
       const head = SALES_DETAIL_COLUMNS.map(([, l]) => l);
       const body = rows.map((r) => SALES_DETAIL_COLUMNS.map(([k]) => r[k] ?? null));
@@ -103,11 +136,24 @@ export async function GET(request: NextRequest) {
 
     // Filter choices: only what this user may see — customer groups levels 1–3 under config's channels (∩ role),
     // brands = config's level-1 product groups (∩ role Product Groups), in config order.
-    const companyId = getCompanyId();
-    const [groups, itemGroups] = await Promise.all([
+    const [groups, itemGroups, staff, supervisors] = await Promise.all([
       query<{ level: number; code: string; name: string | null }[]>(`SELECT level, code, name FROM customer_groups WHERE company_id = ? AND level IN (1, 2, 3) ORDER BY level, code`, [companyId]),
       query<{ code: string; name: string | null }[]>(`SELECT code, name FROM item_groups WHERE company_id = ? AND level = 1`, [companyId]),
+      // User role → User hierarchy: staff with an SAP employee code (owner_code) — others match no line.
+      query<{ id: number; label: string; owner_code: string; role_id: number; role_name: string }[]>(
+        `SELECT a.id, COALESCE(NULLIF(a.full_name, ''), a.userid) AS label, a.owner_code, r.id AS role_id, r.name AS role_name
+           FROM admin_users a JOIN admin_roles r ON r.id = a.role_id AND r.company_id = a.company_id
+          WHERE a.company_id = ? AND a.is_active = 1 AND r.kind <> 'customer' AND a.owner_code IS NOT NULL AND a.owner_code <> ''
+            ${sameKind ? "AND r.kind = ?" : ""}
+          ORDER BY r.name, label`, sameKind ? [companyId, sameKind] : [companyId]),
+      query<{ code: string; name: string | null }[]>(`SELECT code, name FROM sales_supervisors WHERE company_id = ? ORDER BY name, code`, [companyId]),
     ]);
+    const roles: { id: number; name: string; users: { id: number; label: string; code: string }[] }[] = [];
+    for (const u of staff) {
+      let r = roles.find((x) => x.id === u.role_id);
+      if (!r) roles.push(r = { id: u.role_id, name: u.role_name, users: [] });
+      r.users.push({ id: u.id, label: u.label, code: u.owner_code });
+    }
     const inScope = <T extends { code: string }>(l: T[]) => l.filter((x) => scope.customerGroupCodes?.has(x.code) ?? true);
     const brandOptions = getConfigItemGroupCodes()
       .filter((c) => !scope.productGroupCodes || scope.productGroupCodes.has(c))
@@ -120,8 +166,8 @@ export async function GET(request: NextRequest) {
       columns: SALES_DETAIL_COLUMNS.map(([key, label]) => ({ key, label, numeric: SALES_DETAIL_NUMERIC.has(key) })),
       rows: rows.slice(0, MAX_ROWS), truncated: rows.length > MAX_ROWS, maxRows: MAX_ROWS,
       options: {
-        grp1: inScope(groups.filter((x) => x.level === 1)), grp2: inScope(groups.filter((x) => x.level === 2)), grp3: inScope(groups.filter((x) => x.level === 3)),
-        brands: brandOptions,
+        grp1: inScope(groups.filter((x) => x.level === 1)),
+        brands: brandOptions, roles, supervisors,
       },
       scope: { limited: !guard.session.isSuperAdmin, brands: brandOptions.map((b) => b.code), channels: inScope(groups.filter((x) => x.level === 1)).map((x) => x.code) },
     });

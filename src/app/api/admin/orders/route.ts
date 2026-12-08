@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
     if (["processing", "sap_draft_created", "approved"].includes(status)) whereClauses.push("(o.ar_status IS NULL OR o.ar_status <> 'approved')");
   }
   if (Number.isInteger(staffId) && staffId > 0) {
-    // Admin / Sales roles may only pick users of their own level (see staffFilterKind).
+    // Non-System-Admin roles may only pick users of their own level (see staffFilterKind).
     const sameKind = staffFilterKind(guard.session);
     if (sameKind) {
       const picked = await queryOne<{ kind: string }>(
@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
         [companyId, staffId]
       );
       if (picked?.kind !== sameKind) {
-        return NextResponse.json({ error: `You can only filter by ${sameKind === "admin" ? "Admin" : "Sales"} users` }, { status: 403 });
+        return NextResponse.json({ error: `You can only filter by users of your own role level` }, { status: 403 });
       }
     }
     whereClauses.push(`(o.created_by_admin_id = ? OR o.sap_pushed_by_admin_id = ? OR o.ar_decided_by = ?
