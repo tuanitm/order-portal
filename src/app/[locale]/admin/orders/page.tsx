@@ -60,7 +60,7 @@ export default function AdminOrdersPage() {
   const [customer, setCustomer] = useState("");
   const [docNo, setDocNo] = useState("");
   // "User" filter: admin_users.id as a string, "" = All; null until the default is known
-  // (own user, System Admin = All) so the first load is already filtered.
+  // (All for every role) so the first load is already filtered.
   const [staff, setStaff] = useState<string | null>(null);
   const [staffUsers, setStaffUsers] = useState<{ id: number; label: string; role: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);

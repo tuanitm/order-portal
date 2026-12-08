@@ -6,7 +6,7 @@ import { staffFilterKind } from "@/lib/orderStaffFilter";
 
 /**
  * GET /api/admin/orders/staff — the Orders list "User" dropdown: active staff users, and the
- * viewer's default choice (their own id; System Admin = "" = All). The list itself is still
+ * viewer's default choice ("" = All for every role). The list itself is still
  * limited to the viewer's data visibility whatever user is picked (see GET /api/admin/orders).
  */
 export async function GET(request: NextRequest) {
@@ -23,7 +23,8 @@ export async function GET(request: NextRequest) {
   const me = guard.session.adminId;
   return NextResponse.json({
     me,
-    defaultStaff: guard.session.isSuperAdmin || !me ? "" : String(me),
+    // Every role starts on All (= everything its role's data visibility / permissions allow).
+    defaultStaff: "",
     users: users.map((u) => ({
       id: u.id,
       label: `${u.full_name || u.userid || u.email || `#${u.id}`}${u.userid && u.full_name ? ` (${u.userid})` : ""}`,
