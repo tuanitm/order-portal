@@ -1063,11 +1063,51 @@ async function POSTHandler(
     })
     .filter((l): l is NonNullable<typeof l> => l !== null);
 
+  // "Update SAP" replaces the lines by POSITION: Service Layer reuses the existing line at
+  // each index and only overwrites the fields sent, so a line that was a discount line and
+  // now carries an item kept that discount line's U_PM_* / U_CTKM / U_CTKM_NAME — and SAP
+  // shows U_CTKM_NAME as the item's description (SO 12554 line 2 "CHUONG TRINH MINI
+  // 13-CK32%" on A211A1103, SO 12606 line 3). So on an update every line also sends, for
+  // every field another line kind uses, the value a freshly added line of its own kind has.
+  const freshLine = new Map<string, Record<string, unknown>>();
+  if (isUpdate) {
+    const pm = {
+      U_PM_Type: null, U_PM_HavingSetupPrrt: null, U_CTKM: null, U_CTKM_NAME: null, U_PM_BaseItem: null,
+      U_PM_GUID: null, U_PM_FreeQty: 0, U_PM_DiscPercent: 0, U_PM_DiscAmount: 0, U_PM_DiscPrice: 0,
+      U_PM_PriceBefFix: 0, U_PM_FixPrice: 0, U_PM_PrrtPMApplied: 0,
+    };
+    const itemOnly = { U_Reason: null, U_FOCPrice: null, U_FOCLineTotal: null, U_AvailQty: null, U_ItemTaxClass: null };
+    freshLine.set("item", { ...pm, U_Reason: null, U_FOCPrice: 0, U_FOCLineTotal: 0 });
+    freshLine.set("discount", itemOnly);
+    freshLine.set("gift", { ...pm, U_Reason: null, U_FOCPrice: null, U_FOCLineTotal: null, U_PM_BaseLine: null, U_SortField: null, U_PM_Type: "31" });
+  }
+  // Foreign description (OITM.FrgnName) — SAP fills it only when a line is added, so an
+  // update sends it for every line (the portal has no English names of its own).
+  const frgnNames = new Map<string, string>();
+  if (isUpdate) {
+    const codes = [...new Set([...allLines.map((l) => l.sap_item_code), "CK99999998", "CK99999999"])];
+    try {
+      const rows = await queryHana<{ ItemCode: string; FrgnName: string | null }>(
+        `SELECT "ItemCode", "FrgnName" FROM "${getHanaSchema()}"."OITM" WHERE "ItemCode" IN (${codes.map((c) => `'${c.replace(/'/g, "''")}'`).join(", ")})`);
+      for (const r of rows) if (r.FrgnName) frgnNames.set(r.ItemCode, r.FrgnName);
+    } catch (e) {
+      console.warn(`[Admin] order ${orderNumber}: item foreign names not read:`, e instanceof Error ? e.message : e);
+    }
+  }
+  const cleanFor = (kind: "item" | "discount" | "gift") => <T extends object>(dl: T): T => {
+    if (!isUpdate) return dl;
+    const out = { ...dl } as Record<string, unknown>;
+    for (const [k, v] of Object.entries(freshLine.get(kind) ?? {})) if (out[k] === undefined) out[k] = v;
+    const frgn = frgnNames.get(String(out.ItemCode));
+    if (frgn) out.U_FrgnDscription = frgn;
+    return out as unknown as T;
+  };
+
   const documentLines = [
-    ...inventoryLines.map(buildInventoryLine),
-    ...contractLines,
-    ...promotionLines,
-    ...giftLines.map(buildGiftLine),
+    ...inventoryLines.map(buildInventoryLine).map(cleanFor("item")),
+    ...contractLines.map(cleanFor("discount")),
+    ...promotionLines.map(cleanFor("discount")),
+    ...giftLines.map(buildGiftLine).map(cleanFor("gift")),
   ].map((dl) => ({
     ...dl,
     // Every line always carries a shelf-life range: the customer's Required Shelf Life when one
