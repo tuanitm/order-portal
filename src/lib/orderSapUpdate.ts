@@ -93,6 +93,21 @@ export async function resolveSapOrderTarget(order: {
  * the SO's own lines as committed, so an update adds them back before
  * capping (a Draft reserves nothing).
  */
+/**
+ * The open (not cancelled, not closed) SAP Sales Order of a portal order — by U_RelDocs, else the
+ * order's own sap_doc_entry — or null (not pushed, only a Draft, or closed). Drafts commit no stock.
+ */
+export async function openSalesOrderOf(order: { order_number: string; sap_doc_entry: number | null }): Promise<number | null> {
+  const s = `"${getHanaSchema()}"`;
+  const rows = await queryHana<{ DocEntry: number }>(
+    `SELECT "DocEntry" FROM ${s}."ORDR"
+      WHERE ("U_RelDocs" = ${lit(order.order_number)}${order.sap_doc_entry ? ` OR "DocEntry" = ${Number(order.sap_doc_entry)}` : ""})
+        AND "CANCELED" = 'N' AND "DocStatus" = 'O'
+      ORDER BY "DocEntry" DESC LIMIT 1`
+  );
+  return rows[0]?.DocEntry ?? null;
+}
+
 export async function committedBySalesOrder(docEntry: number, warehouseCode: string): Promise<Map<string, number>> {
   const s = `"${getHanaSchema()}"`;
   const rows = await queryHana<{ ItemCode: string; q: number }>(

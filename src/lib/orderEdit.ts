@@ -7,6 +7,7 @@ import type { AdminSession } from "@/lib/auth/adminSession";
 import type { SessionUser } from "@/lib/auth/session";
 import type { ProductWithPricing } from "@/types/product";
 import { getAllowedBrandCodes } from "@/lib/adminScope";
+import { openSalesOrderOf, committedBySalesOrder } from "@/lib/orderSapUpdate";
 import { buildOrderLines, priceItemsForCustomer, getOrderWarehouses, lineRequestKey, type SelfCreateCustomerRow, type SelfCreateLineRequest } from "@/lib/adminOrderCreate";
 import { checkLineReasons, orderLineReasonReady, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError } from "@/lib/orderReasons";
 import { roundOrderLines, orderTotalsOf, insertOrderLines } from "@/lib/orderCreate";
@@ -120,13 +121,60 @@ async function splitByExisting(orderId: number, codes: string[], price: (codes: 
   return [...a, ...b];
 }
 
+/**
+ * Staff Edit order — what the order itself already holds, per item:
+ * - orderedQty: its quantity on the order now (all lines of the item, gift lines excluded);
+ * - ownSapQty: when the order is already an open SAP Sales Order, that SO's open quantity in
+ *   `warehouse` — SAP counts it as Committed, so the free stock shown (OnHand − Committed) is low
+ *   partly BECAUSE of this order; it is added back to availableQty (same rule as Update SAP's
+ *   live-stock cap in the confirm route). Before SAP nothing is reserved: no add-back.
+ */
+async function orderHoldings(orderId: number, warehouse: string): Promise<{ ordered: Map<string, number>; ownSap: Map<string, number> }> {
+  const companyId = getCompanyId();
+  const [rows, order] = await Promise.all([
+    query<{ code: string; q: string }[]>(
+      `SELECT UPPER(sap_item_code) AS code, SUM(quantity) AS q FROM order_lines
+        WHERE company_id = ? AND order_id = ? AND is_gift_line = 0 GROUP BY UPPER(sap_item_code)`, [companyId, orderId]),
+    queryOne<{ order_number: string; sap_doc_entry: number | null }>(
+      `SELECT order_number, sap_doc_entry FROM orders WHERE company_id = ? AND id = ?`, [companyId, orderId]),
+  ]);
+  const ordered = new Map(rows.map((r) => [r.code, Number(r.q) || 0]));
+  const ownSap = new Map<string, number>();
+  if (order?.sap_doc_entry) {
+    try {
+      const docEntry = await openSalesOrderOf(order);
+      if (docEntry) for (const [code, q] of await committedBySalesOrder(docEntry, warehouse)) ownSap.set(code.toUpperCase(), q);
+    } catch (e) {
+      console.warn(`[OrderEdit] order ${orderId}: SAP Sales Order quantity not read — Avail shown without it:`, e instanceof Error ? e.message : e);
+    }
+  }
+  return { ordered, ownSap };
+}
+
 /** Staff: the customer's prices with Avail Qty from `warehouse`, within the staff member's brands ∩ the order's brand. */
 export async function staffEditPricer(session: AdminSession, orderId: number, customer: SelfCreateCustomerRow, warehouse: string, brand: string | null): Promise<EditPricer> {
   const allowed = getAllowedBrandCodes(session);
   const brands = brand ? new Set(allowed === null || allowed.has(brand) ? [brand] : []) : allowed;
+  const holdings = orderHoldings(orderId, warehouse).catch((e) => {
+    console.warn(`[OrderEdit] order ${orderId}: own quantities not read:`, e instanceof Error ? e.message : e);
+    return { ordered: new Map<string, number>(), ownSap: new Map<string, number>() };
+  });
+  const withHoldings = async (items: ProductWithPricing[]) => {
+    const { ordered, ownSap } = await holdings;
+    return items.map((p) => {
+      const code = p.sapItemCode.toUpperCase();
+      const own = ownSap.get(code) ?? 0;
+      return {
+        ...p,
+        orderedQty: ordered.get(code) ?? 0,
+        ownSapQty: own,
+        availableQty: p.availableQty == null ? p.availableQty : p.availableQty + own,
+      };
+    });
+  };
   return async ({ codes, search }) => {
-    if (codes) return splitByExisting(orderId, codes, (c, skipStockGate) => priceItemsForCustomer(customer, warehouse, { codes: c, brands, skipStockGate }));
-    return priceItemsForCustomer(customer, warehouse, { search: search ?? "", brands });
+    if (codes) return withHoldings(await splitByExisting(orderId, codes, (c, skipStockGate) => priceItemsForCustomer(customer, warehouse, { codes: c, brands, skipStockGate })));
+    return withHoldings(await priceItemsForCustomer(customer, warehouse, { search: search ?? "", brands }));
   };
 }
 

@@ -101,6 +101,12 @@ export interface ProductWithPricing extends Product {
    *  Customer Group's assigned warehouses, falling back to the globally Included ones).
    *  null when stock tracking isn't active — distinct from 0 ("really out of stock"). */
   availableQty?: number | null;
+  /** Staff Edit order only: this item's quantity already on the order being edited (all its lines). */
+  orderedQty?: number;
+  /** Staff Edit order only: the quantity of this item the order's own open SAP Sales Order holds in
+   *  the warehouse — already added back into availableQty (SAP counts it as Committed). 0 / absent =
+   *  the order isn't a Sales Order in SAP yet, so availableQty is the plain free stock. */
+  ownSapQty?: number;
   /** Display-only — see src/lib/pricing/productPricing.ts's own comment on where this is (and isn't) trusted. */
   brandCode: string | null;
   brandName: string | null;

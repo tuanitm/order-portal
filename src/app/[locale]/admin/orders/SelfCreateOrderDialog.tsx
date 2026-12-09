@@ -819,7 +819,27 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   const lineKeys = lines.map((l) => programKey(l.product.sapItemCode, l.promotionCode, l.giveawayKey, l.reasonCode));
   const dupLines = lines.filter((_, i) => lineKeys.indexOf(lineKeys[i]) !== i);
   const brands = [...new Set(lines.map((l) => l.product.brandName || l.product.brandCode || "No brand"))];
-  const overStock = priced.filter((x) => x.line.product.availableQty != null && x.line.qty > (x.line.product.availableQty ?? 0));
+  // Stock per ITEM (all its lines together — FOC lines take stock too) against Avail. In Edit order,
+  // Avail already includes what the order's own SAP Sales Order holds (ownSapQty, added back by the
+  // server). An order not yet in SAP holds nothing: Avail is the real free stock, so a line kept at
+  // (or lowered from) its ordered quantity is shown short but not asked about again — only more than
+  // was ordered, or a new item, needs the "order anyway?" confirmation.
+  const itemQty = new Map<string, number>();
+  for (const l of lines) itemQty.set(l.product.sapItemCode, (itemQty.get(l.product.sapItemCode) ?? 0) + (l.qty || 0));
+  const stockOf = (p: ProductWithPricing) => {
+    const qty = itemQty.get(p.sapItemCode) ?? 0;
+    const avail = p.availableQty;
+    const short = avail != null && qty > avail;
+    const own = p.ownSapQty ?? 0;
+    const ordered = p.orderedQty ?? 0;
+    const ask = short && (!editOrder || own > 0 || qty > ordered);
+    const title = avail == null ? undefined
+      : own > 0 ? `${num(avail - own)} free in SAP + ${num(own)} held by this order's own Sales Order`
+      : editOrder && ordered > 0 ? `Free stock now. This order (not in SAP yet) reserves nothing — ordered ${num(ordered)}` : undefined;
+    return { qty, short, ask, own, ordered, title, missing: short && avail != null ? qty - avail : 0 };
+  };
+  const overStock = [...new Map(lines.map((l) => [l.product.sapItemCode, l.product])).values()]
+    .map((p) => ({ p, st: stockOf(p) })).filter((x) => x.st.ask);
   const unavailable = lines.filter((l) => l.unavailable);
   // Order email: one address, or several separated by ";" (spaces around ";" are fine).
   const emailCheck = cleanOrderEmails(contactEmail);
@@ -845,7 +865,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
     }
     if (overStock.length > 0 && !confirm(
       `${overStock.length} line(s) order more than the available quantity in ${warehouse}:\n` +
-      overStock.map((x) => `• ${x.line.product.sapItemCode}: ${x.line.qty} > ${x.line.product.availableQty}`).join("\n") +
+      overStock.map((x) => `• ${x.p.sapItemCode}: ${x.st.qty} > ${x.p.availableQty}${x.st.own > 0 ? ` (incl. ${x.st.own} held by this order's SAP Sales Order)` : ""}`).join("\n") +
       "\n\nCreate the order anyway?"
     )) return;
     setSaving(true);
@@ -1230,7 +1250,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                 <div className="m-card-list" style={{ padding: "0.625rem 0.75rem" }}>
                   {priced.map(({ line, promoPct, unit, total: lineTotal, giveaway, freeQty, extraQty, foc, focPrice, focTotal: lineFocTotal }) => {
                     const p = line.product;
-                    const over = p.availableQty != null && line.qty > (p.availableQty ?? 0);
+                    const st = stockOf(p);
+                    const over = st.short;
                     const giftSame = giveaway && giveaway.giveItemCode === p.sapItemCode;
                     const stepBtn: CSSProperties = { ...btn("secondary"), width: 40, height: 40, padding: 0, fontSize: "1.125rem", fontWeight: 700, flexShrink: 0 };
                     return (
@@ -1289,8 +1310,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <span style={{ ...hint, marginTop: 0 }}>{money(unit)} each</span>
                           </span>
                         </div>
-                        <div style={{ ...hint, marginTop: 6, color: over ? "#DC2626" : undefined, fontWeight: over ? 700 : undefined }}>
-                          Avail {num(p.availableQty)}
+                        <div style={{ ...hint, marginTop: 6, color: over ? "#DC2626" : undefined, fontWeight: over ? 700 : undefined }} title={st.title}>
+                          Avail {num(p.availableQty)}{over ? ` · short ${num(st.missing)}` : ""}
                           {!showFoc && [["STD", p.periodDiscPct], ["CT", p.contractDiscPct], ["PM", promoPct]].filter(([, v]) => Number(v) > 0)
                             .map(([k, v]) => <span key={String(k)} style={{ color: "var(--text-tertiary, #94A3B8)", fontWeight: 400 }}> · {k} {pct(Number(v))}</span>)}
                           <span style={{ color: "var(--text-tertiary, #94A3B8)", fontWeight: 400 }}> · Base {money(p.basePrice)}</span>
@@ -1378,7 +1399,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                   <tbody>
                     {priced.map(({ line, promoPct, unit, total: lineTotal, giveaway, freeQty, extraQty, foc, focPrice, focTotal: lineFocTotal }) => {
                       const p = line.product;
-                      const over = p.availableQty != null && line.qty > (p.availableQty ?? 0);
+                      const st = stockOf(p);
+                      const over = st.short;
                       const giftSame = giveaway && giveaway.giveItemCode === p.sapItemCode;
                       return [
                         <tr key={line.uid} style={{ background: line.unavailable || dupLines.includes(line) ? "#FEF2F2" : foc ? "#FFFBEB" : undefined }}>
@@ -1416,7 +1438,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                               </div>
                             )}
                           </td>
-                          <td style={{ ...num_, color: over ? "#DC2626" : undefined, fontWeight: over ? 700 : undefined }}>{num(p.availableQty)}</td>
+                          <td style={{ ...num_, color: over ? "#DC2626" : undefined, fontWeight: over ? 700 : undefined }} title={st.title}>
+                            {num(p.availableQty)}
+                            {over && <div style={{ ...hint, marginTop: 0, color: "#DC2626" }}>short {num(st.missing)}</div>}
+                          </td>
                           <td style={num_}>
                             <input
                               ref={(el) => { if (el) qtyRefs.current.set(line.uid, el); else qtyRefs.current.delete(line.uid); }}
