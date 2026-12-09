@@ -131,6 +131,8 @@ interface PromotionDiscountRow {
   selling_qty: string | null;
   promotion_name: string | null;
   priority: number | null;
+  /** Set = Item Promotion Group / Item group line: its minimum counts the group's lines together. */
+  selling_grp_code: string | null;
 }
 
 interface GiveawayPromotionRow {
@@ -142,6 +144,8 @@ interface GiveawayPromotionRow {
   promotion_code: string | null;
   promotion_name: string | null;
   priority: number | null;
+  /** Set = the buy quantity counts the group's lines together (see allocateFreeQty). */
+  selling_grp_code: string | null;
 }
 
 /** "Period Management" add-on UDF, same pattern style as a real posted
@@ -468,7 +472,7 @@ async function POSTHandler(
     [companyId, custCode, grp01, grp02, grp03, ...itemCodeList]
   );
   const promotionDiscountCandidates = itemCodeList.length === 0 ? [] : await query<PromotionDiscountRow[]>(
-    `SELECT bp_type, bp_code, it_type, selling_item_code, promotion_code, disc_pct, selling_qty, promotion_name, priority
+    `SELECT bp_type, bp_code, it_type, selling_item_code, promotion_code, disc_pct, selling_qty, promotion_name, priority, selling_grp_code
      FROM promotion_discount
      WHERE company_id = ?
        AND disc_pct IS NOT NULL
@@ -490,7 +494,7 @@ async function POSTHandler(
   // already comes from order_lines.promo_buy_qty/promo_give_qty/
   // source_line_id, set at checkout; this is purely for that one display field).
   const giveawayPromotionCandidates = itemCodeList.length === 0 ? [] : await query<GiveawayPromotionRow[]>(
-    `SELECT bp_type, bp_code, it_type, selling_item_code, giving_item_code, promotion_code, promotion_name, priority
+    `SELECT bp_type, bp_code, it_type, selling_item_code, giving_item_code, promotion_code, promotion_name, priority, selling_grp_code
      FROM promotion_discount
      WHERE company_id = ?
        AND giving_item_code IS NOT NULL
@@ -540,6 +544,23 @@ async function POSTHandler(
     return pickPromotion(line, confirmQty, null);
   }
 
+  /**
+   * The quantity a program line's minimum counts (SAP "Item type"): an Item line — this line only;
+   * an Item Promotion Group / Item group line (selling_grp_code) — Σ confirmed quantity of every
+   * (non-gift, non-FOC) line of the order in that group of that program.
+   */
+  function programQty(row: PromotionDiscountRow, thisQty: number, thisLine: OrderLineRow): number {
+    if (!row.promotion_code || !row.selling_grp_code) return thisQty;
+    let total = 0;
+    for (const l of lines) {
+      if (l.is_gift_line || isFocReason(l.reason_code)) continue;
+      const covered = promotionDiscountCandidates.some((r) => r.promotion_code === row.promotion_code && r.selling_grp_code === row.selling_grp_code
+        && promoMatchesBp(r, custCode, grp01, grp02, grp03) && promoMatchesItem(r, l));
+      if (covered) total += l.id === thisLine.id ? thisQty : Number(l.confirm_qty) || 0;
+    }
+    return total;
+  }
+
   function pickPromotion(line: OrderLineRow, confirmQty: number, onlyCode: string | null): { pct: number; name: string | null; code: string | null } | null {
     let best: { priority: number | null; score: number; sellingQty: number; pct: number; name: string | null; code: string | null } | null = null;
     for (const row of promotionDiscountCandidates) {
@@ -547,7 +568,9 @@ async function POSTHandler(
       if (!promoMatchesBp(row, custCode, grp01, grp02, grp03)) continue;
       if (!promoMatchesItem(row, line)) continue;
       const sellingQty = row.selling_qty !== null ? Number(row.selling_qty) : 0;
-      if (sellingQty > confirmQty) continue;
+      // A minimum quantity counts every line of the order the program covers (its selling
+      // group — e.g. GT261200032 32 % from 500: MINI 13 BLUE 250 + PURPLE 250), not one line.
+      if (sellingQty > 1 ? sellingQty > programQty(row, confirmQty, line) : sellingQty > confirmQty) continue;
       const score = promoBpScore(row.bp_type) + promoItemScore(row.it_type);
       const pct = Number(row.disc_pct);
       // Program priority (Admin → Promotion Program) first, as on the storefront.
@@ -674,7 +697,17 @@ async function POSTHandler(
     const giveQty = Number(giftLine.promo_give_qty || buyLine.promo_give_qty);
     if (!buyQty || !giveQty) continue;
 
-    const ratioBased = Math.floor(buyLine.confirm_qty / buyQty) * giveQty;
+    // A group gift program (Item Promotion Group / Item group) counts every buy line of its group
+    // together — the free quantity sits on the group's biggest line (allocateFreeQty).
+    const giftCode = giftLine.giveaway_promotion_code || buyLine.giveaway_promotion_code;
+    const groupRow = giftCode ? giveawayPromotionCandidates.find((r) => r.promotion_code === giftCode && r.selling_grp_code
+      && r.giving_item_code === giftLine.sap_item_code && promoMatchesBp(r, custCode, grp01, grp02, grp03) && promoMatchesItem(r, buyLine)) : undefined;
+    const buyBase = groupRow
+      ? cappedLines.filter((l) => !l.is_gift_line && !isFocReason(l.reason_code) && giveawayPromotionCandidates.some((r) =>
+          r.promotion_code === giftCode && r.selling_grp_code === groupRow.selling_grp_code && promoMatchesBp(r, custCode, grp01, grp02, grp03) && promoMatchesItem(r, l)))
+        .reduce((t, l) => t + (Number(l.confirm_qty) || 0), 0)
+      : buyLine.confirm_qty;
+    const ratioBased = Math.floor(buyBase / buyQty) * giveQty;
     const finalGiftQty = Math.max(0, Math.min(giftLine.confirm_qty, ratioBased));
     if (finalGiftQty !== giftLine.confirm_qty) {
       adjustments.push({ sapItemCode: giftLine.sap_item_code, from: giftLine.confirm_qty, to: finalGiftQty });

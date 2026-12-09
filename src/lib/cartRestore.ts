@@ -1,6 +1,6 @@
 import type { CartItem } from "@/hooks/useCart";
 import { getCartLineKey } from "@/hooks/useCart";
-import { cartPromoFields, promoForQty, type ProductWithPricing } from "@/types/product";
+import { cartPromoFields, programTotals, promoForQty, totalsQty, type ProductWithPricing } from "@/types/product";
 
 /**
  * Re-prices a saved cart (GET /api/cart) from the customer's CURRENT prices
@@ -30,6 +30,12 @@ export function restoreCartItems(saved: CartItem[], products: ProductWithPricing
   const changed: string[] = [];
   const label = (code: string, name?: string | null) => (name ? `${code} – ${name}` : code);
 
+  // Minimum-quantity programs count every saved line they cover, together.
+  const totals = programTotals(saved.map((s) => ({
+    qty: Number(s.quantity) > 0 ? Number(s.quantity) : 1,
+    options: byCode.get(String(s.sapItemCode ?? "").toUpperCase())?.promotionOptions ?? [],
+  })));
+
   for (const s of saved) {
     const product = byCode.get(String(s.sapItemCode ?? "").toUpperCase());
     if (!product) { removed.push(label(s.sapItemCode, s.itemName)); continue; }
@@ -44,7 +50,7 @@ export function restoreCartItems(saved: CartItem[], products: ProductWithPricing
       ? giveOptions.find((o) => (o.code ?? undefined) === (s.giveawayCode ?? undefined) && o.giveItemCode === s.promoGiveItemCode)
         ?? giveOptions.find((o) => o.giveItemCode === s.promoGiveItemCode)
       : undefined;
-    const promo = promoForQty(promoOptions, qty, promoKept?.code);
+    const promo = promoForQty(promoOptions, totalsQty(totals, qty), promoKept?.code);
     const give = giveKept ?? giveOptions[0];
     if ((pick && !promoKept) || (s.promoGiveItemCode && !giveKept)) changed.push(label(product.sapItemCode, s.itemName));
 
@@ -65,6 +71,7 @@ export function restoreCartItems(saved: CartItem[], products: ProductWithPricing
       promoGiveQty: give?.giveQty,
       promoGiveItemCode: give?.giveItemCode,
       promoGiveItemName: give?.giveItemName ?? undefined,
+      giveQtyKey: give?.qtyKey ?? undefined,
       extraGift: give?.extra ? { code: give.extra.code, name: give.extra.name, buyQty: give.extra.buyQty, giveQty: give.extra.giveQty } : undefined,
       remark: s.remark,
       periodDiscPct: product.periodDiscPct,

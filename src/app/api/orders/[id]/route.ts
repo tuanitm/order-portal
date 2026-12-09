@@ -5,6 +5,7 @@ import { getCompanyId } from "@/lib/config";
 import { getSessionUser } from "@/lib/auth/session";
 import { getVatRates } from "@/lib/vatRates";
 import { audited } from "@/lib/auditLog";
+import { notifyCustomerOrder } from "@/lib/customerOrderNotifications";
 
 /**
  * GET /api/orders/[id] — a single order's detail, for the customer who
@@ -131,6 +132,7 @@ async function PATCHHandler(
 
   values.push(companyId, String(orderId));
   await query(`UPDATE orders SET ${updates.join(", ")} WHERE company_id = ? AND id = ?`, values);
+  notifyCustomerOrder(orderId, "order_remark_edited", { actor: user.sapCardName || user.fullName || user.email, detail: String(body.remark).trim().slice(0, 200) || "(remark cleared)" });
   return NextResponse.json({ success: true });
 }
 

@@ -5,6 +5,7 @@ import { getSessionUser } from "@/lib/auth/session";
 import { recordOrderStatus } from "@/lib/orderHistory";
 import { postOrderMessage } from "@/lib/orderMessages";
 import { audited, logAuditEvent } from "@/lib/auditLog";
+import { notifyCustomerOrder } from "@/lib/customerOrderNotifications";
 
 const TERMINAL_STATUSES = ["cancelled", "completed", "rejected"];
 
@@ -42,6 +43,7 @@ async function POSTHandler(
   await query(`UPDATE orders SET status = 'cancelled' WHERE company_id = ? AND id = ?`, [companyId, orderId]);
   await recordOrderStatus(orderId, "cancelled");
   await postOrderMessage(orderId, "customer", user.fullName, "Cancelled this order.");
+  notifyCustomerOrder(orderId, "order_cancelled", { actor: user.sapCardName || user.fullName || user.email, detail: `Status was ${order.status}` });
 
   await logAuditEvent({
     actorType: "customer", actorId: user.id, actorLabel: user.email || user.fullName,

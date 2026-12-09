@@ -68,6 +68,7 @@ export default function ReorderButton({ orderId, size = "sm" }: { orderId: numbe
           promoGiveQty: product.promoGiveQty,
           promoGiveItemCode: product.promoGiveItemCode,
           promoGiveItemName: product.promoGiveItemName,
+          giveQtyKey: product.giveawayOptions?.[0]?.qtyKey ?? undefined,
           extraGift: product.giveawayOptions?.[0]?.extra
             ? { code: product.giveawayOptions[0].extra.code, name: product.giveawayOptions[0].extra.name, buyQty: product.giveawayOptions[0].extra.buyQty, giveQty: product.giveawayOptions[0].extra.giveQty }
             : undefined,

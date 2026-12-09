@@ -5,7 +5,7 @@ import { useTranslations, useLocale } from "next-intl";
 import * as XLSX from "xlsx";
 import { useCart, calculateExtraFreeQty, type CartItem, type ExtraGift } from "@/hooks/useCart";
 import { IMPORT_TEMPLATE_COLUMNS_EN, IMPORT_TEMPLATE_COLUMNS_VI } from "@/lib/importTemplate";
-import { cartPromoFields, promoForQty, promoMinLabel, type ProductWithPricing } from "@/types/product";
+import { allocateFreeQty, cartPromoFields, programTotals, promoForQty, promoMinLabel, totalsQty, type ProductWithPricing } from "@/types/product";
 
 const MAX_CODES = 500;
 
@@ -106,19 +106,25 @@ function hasPriority(o: { priority?: number | null } | undefined): boolean {
 }
 
 /** This line's own percent-discount %, after any promoOverride. */
-function effectivePromoPct(line: ImportLine): number {
-  const o = appliedPromo(line);
+function effectivePromoPct(line: ImportLine, totals?: Map<string, number>): number {
+  const o = appliedPromo(line, totals);
   return o ? Number(o.pct) : 0;
 }
 
-/** The program this line gets at its quantity — a minimum-quantity program only from its minimum (promoForQty). */
-function appliedPromo(line: ImportLine) {
-  return promoForQty(line.product.promotionOptions ?? [], Math.max(line.quantity, 1), line.promoOverride?.code ?? line.product.promotionCode);
+/** Minimum-quantity programs count every imported line they cover, together (programTotals). */
+function importTotals(lines: ImportLine[]): Map<string, number> {
+  return programTotals(lines.map((l) => ({ qty: l.quantity, options: l.product.promotionOptions ?? [] })));
+}
+
+/** The program this line gets — a minimum-quantity program only once the import reaches its minimum (promoForQty). */
+function appliedPromo(line: ImportLine, totals?: Map<string, number>) {
+  const qty = Math.max(line.quantity, 1);
+  return promoForQty(line.product.promotionOptions ?? [], totals ? totalsQty(totals, qty) : qty, line.promoOverride?.code ?? line.product.promotionCode);
 }
 
 /** This line's own promotion program identity (code/name), after any promoOverride. */
-function effectivePromo(line: ImportLine): { code?: string; name?: string } {
-  const o = appliedPromo(line);
+function effectivePromo(line: ImportLine, totals?: Map<string, number>): { code?: string; name?: string } {
+  const o = appliedPromo(line, totals);
   return { code: o?.code ?? undefined, name: o?.name ?? undefined };
 }
 
@@ -127,12 +133,13 @@ function effectivePromo(line: ImportLine): { code?: string; name?: string } {
  *  customer edits the ordered quantity. */
 function effectiveGiveaway(line: ImportLine): {
   code?: string; name?: string | null; buyQty?: number; giveQty?: number; giveItemCode?: string | null; giveItemName?: string | null;
-  extra?: ExtraGift;
+  extra?: ExtraGift; qtyKey?: string | null;
 } {
   if (line.giveawayOverride) {
     const g = line.giveawayOverride;
     return {
       code: g.code ?? undefined, name: g.name, buyQty: Number(g.buyQty), giveQty: Number(g.giveQty), giveItemCode: g.giveItemCode, giveItemName: g.giveItemName,
+      qtyKey: g.qtyKey ?? null,
       extra: g.extra ? { code: g.extra.code, name: g.extra.name, buyQty: g.extra.buyQty, giveQty: g.extra.giveQty } : undefined,
     };
   }
@@ -142,6 +149,7 @@ function effectiveGiveaway(line: ImportLine): {
     code: product.giveawayCode, name: first?.name,
     buyQty: product.promoBuyQty, giveQty: product.promoGiveQty,
     giveItemCode: product.promoGiveItemCode, giveItemName: product.promoGiveItemName,
+    qtyKey: first?.qtyKey ?? null,
     extra: first?.extra ? { code: first.extra.code, name: first.extra.name, buyQty: first.extra.buyQty, giveQty: first.extra.giveQty } : undefined,
   };
 }
@@ -162,8 +170,17 @@ function priceForPromoPct(product: ProductWithPricing, promoPct: number): { disp
  *  live as the customer edits the quantity field. Same idea as useCart's
  *  calculateFreeQty, computed ahead of time here (before the line is even
  *  a cart item) for the preview table. */
-function freeQtyFor(line: ImportLine, giveaway: ReturnType<typeof effectiveGiveaway>): number {
+function freeQtyFor(line: ImportLine, giveaway: ReturnType<typeof effectiveGiveaway>, all?: ImportLine[]): number {
   if (!giveaway.buyQty || !giveaway.giveQty) return 0;
+  // A group gift program counts every imported line of its group together (allocateFreeQty).
+  if (giveaway.qtyKey?.startsWith("G:") && all) {
+    const free = allocateFreeQty(all.map((l) => {
+      const g = effectiveGiveaway(l);
+      return { qty: l.quantity, give: g.buyQty && g.giveQty && g.giveItemCode ? { code: g.code ?? null, giveItemCode: g.giveItemCode, buyQty: g.buyQty, giveQty: g.giveQty, qtyKey: g.qtyKey ?? null } : null };
+    }));
+    const i = all.findIndex((l) => l.key === line.key);
+    if (i >= 0) return free[i];
+  }
   return Math.floor(line.quantity / giveaway.buyQty) * giveaway.giveQty;
 }
 
@@ -378,7 +395,7 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
   const freeInfo = (line: ImportLine) => {
     const giveaway = effectiveGiveaway(line);
     const extraFree = calculateExtraFreeQty({ quantity: line.quantity, extraGift: giveaway.extra });
-    const freeQty = freeQtyFor(line, giveaway);
+    const freeQty = freeQtyFor(line, giveaway, lines);
     return (
       <>
         {extraFree > 0 && (
@@ -406,8 +423,9 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
   const buildCartItem = (line: ImportLine): CartItem => {
     const { product } = line;
     const name = (locale === "vi" ? product.itemNameVi : product.itemNameEn) || product.itemNameVi || product.itemNameEn || product.sapItemCode;
-    const promoPct = effectivePromoPct(line);
-    const promo = effectivePromo(line);
+    const totals = importTotals(lines);
+    const promoPct = effectivePromoPct(line, totals);
+    const promo = effectivePromo(line, totals);
     const giveaway = effectiveGiveaway(line);
     const { displayPrice, discountPercent } = priceForPromoPct(product, promoPct);
     return {
@@ -423,6 +441,7 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
       promoGiveQty: giveaway.giveQty,
       promoGiveItemCode: giveaway.giveItemCode ?? undefined,
       promoGiveItemName: giveaway.giveItemName ?? undefined,
+      giveQtyKey: giveaway.qtyKey ?? undefined,
       extraGift: giveaway.extra,
       remark: line.remark || undefined,
       periodDiscPct: product.periodDiscPct,
@@ -546,7 +565,7 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
                       const { product } = line;
                       const isFirstOfGroup = idx === 0 || visibleLines[idx - 1].product.sapItemCode !== product.sapItemCode;
                       const name = (locale === "vi" ? product.itemNameVi : product.itemNameEn) || product.itemNameVi || product.itemNameEn;
-                      const promoPct = effectivePromoPct(line);
+                      const promoPct = effectivePromoPct(line, importTotals(lines));
                       const { displayPrice, discountPercent } = priceForPromoPct(product, promoPct);
                       // Only shown for a line generated by a promo/giveaway
                       // CHOICE (more than one program available) — labels
@@ -748,7 +767,7 @@ function ProgramChooser({ lines, draft, excelQty, locale, onPick, programLabelOf
                     {g.lines.map((l) => {
                       const chosen = draft[g.code] === l.key;
                       const at = { ...l, quantity: qty };
-                      const { displayPrice, discountPercent } = priceForPromoPct(p, effectivePromoPct(l));
+                      const { displayPrice, discountPercent } = priceForPromoPct(p, effectivePromoPct(at, importTotals(lines.map((x) => (x.product.sapItemCode === at.product.sapItemCode ? { ...x, quantity: x.key === at.key ? qty : 0 } : x)))));
                       const give = l.giveawayOverride;
                       const prio = (l.promoOverride ?? l.giveawayOverride)?.priority;
                       return (

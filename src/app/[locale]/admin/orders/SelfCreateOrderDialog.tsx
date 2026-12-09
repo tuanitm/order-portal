@@ -9,7 +9,7 @@ import { useIsMobile, STAFF_MOBILE_QUERY } from "@/hooks/useIsMobile";
 
 /** On a phone, moving the focus pops the keyboard over the form — only the first field (customer) is focused there. */
 const onPhone = () => typeof window !== "undefined" && window.matchMedia(STAFF_MOBILE_QUERY).matches;
-import { promoForQty, promoMinLabel, type ProductWithPricing } from "@/types/product";
+import { allocateFreeQty, programTotals, promoForQty, promoMinLabel, totalsQty, type ProductWithPricing } from "@/types/product";
 import { IMPORT_TEMPLATE_COLUMNS_EN, IMPORT_TEMPLATE_COLUMNS_VI } from "@/lib/importTemplate";
 
 /**
@@ -185,7 +185,14 @@ async function readImportFile(file: File): Promise<{ qty: Map<string, { code: st
 }
 
 /** Same formula as the server (buildOrderLines) and the storefront — preview only. */
-function priceLine(line: Line) {
+/** The gift program a line uses (its pick, else the best match) — FOC lines have none. */
+function giveawayOfLine(line: Line) {
+  if (isFoc(line.reasonCode)) return undefined;
+  const p = line.product;
+  return p.giveawayOptions.find((o) => giveawayKeyOf(o) === line.giveawayKey) ?? p.giveawayOptions[0];
+}
+
+function priceLine(line: Line, totals?: Map<string, number>, groupFree?: number) {
   const p = line.product;
   // FOC: free of charge — no discount, no program; its value is FOC Price / FOC Total.
   if (isFoc(line.reasonCode)) {
@@ -193,11 +200,12 @@ function priceLine(line: Line) {
     const focTotal = Math.round(line.focTotal ?? focPrice * line.qty);
     return { promoPct: 0, unit: 0, total: 0, base: 0, giveaway: undefined, freeQty: 0, extraQty: 0, foc: true, focPrice, focTotal };
   }
-  const promo = promoForQty(p.promotionOptions, line.qty, line.promotionCode);
+  const promo = promoForQty(p.promotionOptions, totals ? totalsQty(totals, line.qty) : line.qty, line.promotionCode);
   const promoPct = promo ? Number(promo.pct) : 0;
   const unit = Math.max(0, p.basePrice * (1 - (p.contractDiscPct + promoPct) / 100));
-  const giveaway = p.giveawayOptions.find((o) => giveawayKeyOf(o) === line.giveawayKey) ?? p.giveawayOptions[0];
-  const freeQty = giveaway && giveaway.buyQty && giveaway.giveQty ? Math.floor(line.qty / giveaway.buyQty) * giveaway.giveQty : 0;
+  const giveaway = giveawayOfLine(line);
+  // groupFree: from allocateFreeQty over the whole order (a group gift program counts its lines together).
+  const freeQty = groupFree ?? (giveaway && giveaway.buyQty && giveaway.giveQty ? Math.floor(line.qty / giveaway.buyQty) * giveaway.giveQty : 0);
   // Promotion "case c": the same program also gives the bought item itself.
   const extra = giveaway?.extra;
   const extraQty = extra && extra.buyQty && extra.giveQty ? Math.floor(line.qty / extra.buyQty) * extra.giveQty : 0;
@@ -800,7 +808,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   };
 
   // ── Totals & checks ──
-  const priced = useMemo(() => lines.map((l) => ({ line: l, ...priceLine(l) })), [lines]);
+  // Minimum-quantity programs count every non-FOC line of the order they cover.
+  const programQty = useMemo(() => programTotals(lines.filter((l) => !isFoc(l.reasonCode)).map((l) => ({ qty: l.qty, options: l.product.promotionOptions }))), [lines]);
+  const freeQtys = useMemo(() => allocateFreeQty(lines.map((l) => ({ qty: l.qty, give: giveawayOfLine(l) ?? null }))), [lines]);
+  const priced = useMemo(() => lines.map((l, i) => ({ line: l, ...priceLine(l, programQty, freeQtys[i]) })), [lines, programQty, freeQtys]);
   const subtotal = priced.reduce((s, x) => s + x.base, 0);
   const total = priced.reduce((s, x) => s + x.total, 0);
   // VAT % per item (its SAP VAT group), fetched once per new item; VAT per line rounded to whole VND like the order page.
@@ -877,7 +888,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
         ...(editOrder ? {} : { docDate: soDate }),
         contactEmail: emailCheck.ok ? emailCheck.value ?? "" : contactEmail,
         lines: lines.map((l) => {
-          const x = priceLine(l);
+          const x = priceLine(l, programQty, freeQtys[lines.indexOf(l)]);
           return {
             sapItemCode: l.product.sapItemCode, quantity: l.qty, promotionCode: l.promotionCode, giveawayKey: l.giveawayKey,
             ...(l.reasonCode ? { reasonCode: l.reasonCode } : {}),
@@ -1756,7 +1767,10 @@ function ImportProgramPrompt({ choice, onChange, onCancel, onApply }: {
             const excel = choice.qty.get(p.sapItemCode.toUpperCase()) ?? 0;
             const split = choice.splits.get(p.sapItemCode)!;
             const unitFor = (promoCode: string | null) => {
-              const o = promoForQty(p.promotionOptions, Math.max(excel, 1), promoCode);
+              // A minimum counts every imported item the program covers (their Excel quantities together).
+              const o = promoForQty(p.promotionOptions, (opt) => !opt.minQty ? excel : choice.found
+                .filter((x) => x.promotionOptions.some((y) => y.code === opt.code))
+                .reduce((t, x) => t + (choice.qty.get(x.sapItemCode.toUpperCase()) ?? 0), 0), promoCode);
               return Math.max(0, p.basePrice * (1 - (p.contractDiscPct + (o ? Number(o.pct) : 0)) / 100));
             };
             return (

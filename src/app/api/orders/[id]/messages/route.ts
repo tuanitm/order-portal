@@ -4,6 +4,7 @@ import { getCompanyId } from "@/lib/config";
 import { getSessionUser } from "@/lib/auth/session";
 import { listOrderMessages, postOrderMessage, markOrderMessagesRead } from "@/lib/orderMessages";
 import { audited } from "@/lib/auditLog";
+import { notifyCustomerOrder } from "@/lib/customerOrderNotifications";
 
 /**
  * GET/POST /api/orders/[id]/messages — the customer side of an order's
@@ -52,6 +53,7 @@ async function POSTHandler(
   if (!message) return NextResponse.json({ error: "message is required" }, { status: 400 });
 
   await postOrderMessage(result.orderId, "customer", result.userFullName, message);
+  notifyCustomerOrder(result.orderId, "order_message", { actor: result.userFullName, detail: message.slice(0, 200) });
   return NextResponse.json({ success: true });
 }
 

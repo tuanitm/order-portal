@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { localizeError } from "@/lib/i18n/localizeError";
-import { promoMinLabel, type ProductWithPricing } from "@/types/product";
-import { previewLine, giveawayKeyOf } from "@/lib/orderLinePreview";
+import { allocateFreeQty, programTotals, promoMinLabel, type ProductWithPricing } from "@/types/product";
+import { previewLine, previewGiveaway, giveawayKeyOf } from "@/lib/orderLinePreview";
 
 /**
  * Customer storefront — Edit order (while it isn't confirmed / in SAP yet):
@@ -141,7 +141,11 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
       : [...ls, { key: seq++, code: p.sapItemCode, name: name(p), product: p, qty: 1, promotionCode: p.promotionOptions[0]?.code ?? null, giveawayKey: p.giveawayOptions[0] ? giveawayKeyOf(p.giveawayOptions[0]) : null }]);
   };
 
-  const priced = useMemo(() => lines.map((l) => ({ l, x: l.product ? previewLine(l.product, l.qty, l.promotionCode, l.giveawayKey) : null })), [lines]);
+  const priced = useMemo(() => {
+    const totals = programTotals(lines.map((l) => ({ qty: l.qty, options: l.product?.promotionOptions ?? [] })));
+    const free = allocateFreeQty(lines.map((l) => ({ qty: l.qty, give: l.product ? previewGiveaway(l.product, l.giveawayKey) ?? null : null })));
+    return lines.map((l, i) => ({ l, x: l.product ? previewLine(l.product, l.qty, l.promotionCode, l.giveawayKey, totals, free[i]) : null }));
+  }, [lines]);
   const total = priced.reduce((s, { x }) => s + (x?.total ?? 0), 0);
   // VAT per line, rounded to whole VND (same as the order page); free items are 0.
   const vat = priced.reduce((s, { l, x }) => s + (x && rates[l.code] !== undefined ? Math.round((x.total * rates[l.code]) / 100) : 0), 0);

@@ -16,9 +16,10 @@
        2             = Single Business Partner
        UDO_PM_GRP_BP = Business Partner Group
 
-   Selling Item Type:
-       4               = Single Item
-       UDO_PM_GRP_ITEM = Item Group
+   Selling Item Type (PM_SELLING_ITEMS.Type, output as sel_type — how a minimum quantity counts):
+       4               = Item                 (that single item)
+       UDO_PM_GRP_ITEM = Item Promotion Group (@PM_GRP_ITEM, e.g. MINI13 — all its items together)
+       other           = Item group           (OITB ItmsGrpCod, e.g. 124 [G11]. Hang hoa — all its items together)
    ================================================================ 
    @PM_HEADER
    PM_APPLYBP
@@ -166,7 +167,9 @@ WITH
 
         S."FreeItemCode"                   AS "FreeItemCode",
         IFNULL(F."ItemName",
-               S."FreeItemName")           AS "FreeItemName"
+               S."FreeItemName")           AS "FreeItemName",
+
+        S."Type"                           AS "SelType"
 
     FROM "PM_SELLING_ITEMS" S
 
@@ -219,7 +222,9 @@ WITH
 
         S."FreeItemCode"                   AS "FreeItemCode",
         IFNULL(F."ItemName",
-               S."FreeItemName")           AS "FreeItemName"
+               S."FreeItemName")           AS "FreeItemName",
+
+        S."Type"                           AS "SelType"
 
     FROM "PM_SELLING_ITEMS" S
 
@@ -250,6 +255,56 @@ WITH
       -- GET PIGEON, ETSUKO ONLY
       AND I."U_ItemCat01" IN('D1','L1','A1','A2')
     -- @@ITEM_GROUP_BRANCH_END
+
+    UNION ALL
+
+    /* ------------------------------------------------------------
+       Item group (OITB)
+       PM_SELLING_ITEMS.Type = anything else, Code = OITB.ItmsGrpCod
+       (e.g. 124 [G11]. Hang hoa, 127 [G21]. Thanh pham san xuat)
+            -> every item of that item group
+       ------------------------------------------------------------ */
+    SELECT DISTINCT
+        S."DocEntry"                       AS "DocEntry",
+        S."LineNum"                        AS "LineNum",
+        S."VisOrder"                       AS "ItemVisOrder",
+
+        S."Code"                           AS "SellingGrpCode",
+        IFNULL(B."ItmsGrpNam", S."Name")   AS "SellingGrpName",
+
+        I."ItemCode"                       AS "SellingItemCode",
+        I."ItemName"                       AS "SellingItemName",
+
+        S."BreakBy"                        AS "BreakBy",
+        S."FrSelling"                      AS "FrSelling",
+        S."ToSelling"                      AS "ToSelling",
+        S."MinSelling"                     AS "MinSelling",
+
+        S."DiscountType"                   AS "DiscountType",
+        S."DiscountValue"                  AS "DiscountValue",
+
+        S."FreeItemCode"                   AS "FreeItemCode",
+        IFNULL(F."ItemName",
+               S."FreeItemName")           AS "FreeItemName",
+
+        S."Type"                           AS "SelType"
+
+    FROM "PM_SELLING_ITEMS" S
+
+    INNER JOIN "OITM" I
+        ON TO_NVARCHAR(I."ItmsGrpCod") = S."Code"
+
+    LEFT JOIN "OITB" B
+        ON B."ItmsGrpCod" = I."ItmsGrpCod"
+
+    LEFT JOIN "OITM" F
+        ON F."ItemCode" = S."FreeItemCode"
+
+    WHERE IFNULL(S."Type", '') NOT IN ('4', 'UDO_PM_GRP_ITEM')
+      AND S."DocEntry" IN (SELECT "DocEntry" FROM "ACTIVE_HEADERS")
+
+      -- GET PIGEON, ETSUKO ONLY
+      AND I."U_ItemCat01" IN('D1','L1','A1','A2')
 )
 
 /* ================================================================
@@ -284,6 +339,7 @@ SELECT DISTINCT
 
     IT."SellingItemCode"                  AS "selling_item_code",
     IT."SellingItemName"                  AS "selling_item_name",
+    IT."SelType"                          AS "sel_type",
 
     /* ============================================================
        Percentage Discount

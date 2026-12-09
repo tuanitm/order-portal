@@ -27,7 +27,9 @@ import { queryHana, getHanaSchema } from "@/lib/hana/client";
  * stage), approved / rejected, or decided in SAP (reconciled by the poller and
  * when the user's SO Approval list loads).
  */
-export type NotificationKind = "so_approval_request" | "so_approved" | "so_rejected" | "so_stage_approved" | "so_undone" | "ar_approval_request";
+export type NotificationKind = "so_approval_request" | "so_approved" | "so_rejected" | "so_stage_approved" | "so_undone" | "ar_approval_request"
+  // A customer's storefront actions → the order's Admins in charge (lib/customerOrderNotifications.ts).
+  | "order_created" | "order_edited" | "order_cancelled" | "order_qty_confirmed" | "order_remark_edited" | "order_message";
 
 export interface StaffNotification {
   id: number;

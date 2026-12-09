@@ -19,6 +19,8 @@ interface Promotion {
   bp_name: string | null;
   selling_grp_code: string | null;
   selling_grp_name: string | null;
+  /** SAP PM_SELLING_ITEMS.Type — null before the sel_type migration + next sync. */
+  sel_type?: string | null;
   selling_item_code: string | null;
   selling_item_name: string | null;
   disc_pct: string | null;
@@ -110,6 +112,18 @@ function isActive(p: Promotion): boolean {
   if (p.begin_date && p.begin_date.slice(0, 10) > today) return false;
   if (p.end_date && p.end_date.slice(0, 10) < today) return false;
   return true;
+}
+
+/**
+ * SAP program line "Item type" (PM_SELLING_ITEMS.Type) — what its minimum counts. Before the
+ * sel_type column is filled (migration + next sync), a line with a selling group is shown as an
+ * Item Promotion Group.
+ */
+function itemTypeLabel(p: { sel_type?: string | null; selling_grp_code: string | null }): string {
+  const t = p.sel_type ?? (p.selling_grp_code ? "UDO_PM_GRP_ITEM" : "4");
+  if (t === "4") return "Item";
+  if (t === "UDO_PM_GRP_ITEM") return "Item Promotion Group";
+  return "Item group";
 }
 
 export default function PromotionsPage() {
@@ -309,6 +323,7 @@ export default function PromotionsPage() {
                     <th style={styles.th}>Promotion</th>
                     <th style={styles.th}>BP Target</th>
                     <th style={styles.th}>Disc Type</th>
+                    <th style={styles.th} title="What the minimum (BuyQty) counts: Item = that item only; Item Promotion Group / Item group = all items of the group on the order together">Item type</th>
                     <th style={styles.th}>Selling Item</th>
                     <th style={styles.th}>Discount</th>
                     <th style={styles.th}>BuyQty</th>
@@ -337,6 +352,14 @@ export default function PromotionsPage() {
                           <Badge label="Free Item" tone="warning" />
                         ) : (
                           "—"
+                        )}
+                      </td>
+                      <td style={styles.td}>
+                        <div style={{ whiteSpace: "nowrap" }}>{itemTypeLabel(p)}</div>
+                        {p.selling_grp_code && (
+                          <span style={{ fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)" }}>
+                            <span style={{ fontFamily: "monospace" }}>{p.selling_grp_code}</span>{p.selling_grp_name && p.selling_grp_name !== p.selling_grp_code ? ` — ${p.selling_grp_name}` : ""}
+                          </span>
                         )}
                       </td>
                       <td style={styles.td}>

@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/auth/session";
 import { audited, logAuditEvent } from "@/lib/auditLog";
 import { getCustomerAddressBook } from "@/lib/customerAddresses";
 import { postOrderMessage } from "@/lib/orderMessages";
+import { notifyCustomerOrder } from "@/lib/customerOrderNotifications";
 import { loadOrderForEdit, fullEditLock, orderBrandOf, customerEditPricer, saveOrderEdit, editNote, OrderEditError, type OrderEditInput } from "@/lib/orderEdit";
 
 /**
@@ -65,6 +66,11 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
     const result = await saveOrderEdit(order, { billTo: body.billTo, shipTo: body.shipTo, remark: body.remark, lines: body.lines }, { pricer });
     const who = user.sapCardName || user.fullName || user.email || "customer";
     await postOrderMessage(order.id, "customer", who, editNote(result, who, vi ? "vi" : "en")).catch(() => undefined);
+    notifyCustomerOrder(order.id, "order_edited", {
+      actor: who,
+      detail: [result.added?.length ? `added ${result.added.join(", ")}` : null, result.removed?.length ? `removed ${result.removed.join(", ")}` : null,
+        result.previousTotal !== result.grandTotal ? `was ${Math.round(Number(result.previousTotal) || 0).toLocaleString("vi-VN")} ₫` : null].filter(Boolean).join(" · ") || null,
+    });
     await logAuditEvent({
       actorType: "customer", actorId: user.id, actorLabel: user.email || user.fullName, action: "order_edit_full", entityType: "order", entityId: order.id,
       details: { previousTotal: result.previousTotal, grandTotal: result.grandTotal, added: result.added, removed: result.removed, lines: body.lines }, request,

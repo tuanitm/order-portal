@@ -100,10 +100,13 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
   // below, so the customer can see/adjust it without opening the cart
   // sidebar (the sidebar no longer auto-opens on add — see useCart's
   // ADD_ITEM case).
-  const cartQty = items.find((i) => getCartLineKey(i) === lineKey)?.quantity ?? 0;
-  // The program the line gets at its quantity in the cart (1 before it's added) — a
-  // minimum-quantity program (e.g. "from 200") only once the line reaches it.
-  const appliedPromo = promoForQty(promoOptions, Math.max(cartQty, 1), selectedPromo?.code);
+  const cartLine = items.find((i) => getCartLineKey(i) === lineKey);
+  const cartQty = cartLine?.quantity ?? 0;
+  // The program the line gets: once in the cart, what the cart applied (a minimum-quantity program
+  // counts the whole cart — see applyQtyPromos); before that, the program for one unit.
+  const appliedPromo = cartLine
+    ? (promoOptions.find((o) => (o.code ?? undefined) === cartLine.promotionCode) ?? promoForQty(promoOptions, 1, selectedPromo?.code))
+    : promoForQty(promoOptions, 1, selectedPromo?.code);
   const effectivePromoPct = appliedPromo?.pct ?? 0;
 
   // product.basePrice is already net of Period Discount (see
@@ -140,6 +143,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
       promoGiveQty: selectedGiveaway?.giveQty ?? product.promoGiveQty,
       promoGiveItemCode: selectedGiveaway?.giveItemCode ?? product.promoGiveItemCode,
       promoGiveItemName: selectedGiveaway?.giveItemName ?? product.promoGiveItemName,
+      giveQtyKey: (selectedGiveaway ?? product.giveawayOptions?.[0])?.qtyKey ?? undefined,
       extraGift: selectedGiveaway?.extra
         ? { code: selectedGiveaway.extra.code, name: selectedGiveaway.extra.name, buyQty: selectedGiveaway.extra.buyQty, giveQty: selectedGiveaway.extra.giveQty }
         : undefined,

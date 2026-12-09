@@ -1,7 +1,7 @@
 import { query } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { getStorefrontStockTable, type StockTable } from "@/lib/stock/liveStock";
-import type { ProductWithPricing, GiftRule, GiveawayOption } from "@/types/product";
+import { qtyKeyOf, type ProductWithPricing, type GiftRule, type GiveawayOption } from "@/types/product";
 
 /**
  * The shared pricing core behind both GET /api/products (search/paginated
@@ -148,8 +148,10 @@ interface PromoOptionRow {
   validTo?: string | null;
   /** promotion_discount.priority — portal-set, 1 = first; null = none. */
   priority?: number | null;
-  /** promotion_discount.selling_qty — > 1 = minimum line quantity (see promoForQty). */
+  /** promotion_discount.selling_qty — > 1 = minimum quantity (see promoForQty). */
   minQty?: number | null;
+  /** promotion_discount.selling_grp_code — set = the minimum counts the whole group (see qtyKeyOf). */
+  grp?: string | null;
   score: number;
 }
 
@@ -163,6 +165,7 @@ interface GiveawayOptionRow {
   giveQty: number;
   validTo?: string | null;
   priority?: number | null;
+  grp?: string | null;
   score: number;
 }
 
@@ -349,6 +352,7 @@ export function mapRowToProductWithPricing(row: ProductRow): ProductWithPricing 
   const giveawayOptions = withStackedSameItemGifts(row.sap_item_code, giveawayOptionsSorted.map((o) => ({
     code: o.code, name: o.name, buyQty: Number(o.buyQty),
     giveItemCode: o.giveCode, giveItemName: o.giveName, giveQty: Number(o.giveQty), validTo: o.validTo ?? null, priority: priorityOf(o),
+    qtyKey: qtyKeyOf(o.grp, row.sap_item_code),
   })));
 
   // The default at quantity 1 — never a minimum-quantity program.
@@ -411,7 +415,7 @@ export function mapRowToProductWithPricing(row: ProductRow): ProductWithPricing 
     // only shows a picker when this has more than one entry; `undefined`ed
     // `code`/`name` (a legacy Excel-import-sourced row with no bp_type/
     // it_type-derived program identity) still shows up so the pct is visible.
-    promotionOptions: promoOptionsSorted.map((o) => ({ code: o.code, name: o.name, pct: Number(o.pct), validTo: o.validTo ?? null, priority: priorityOf(o), minQty: isQtyProgram(o) ? Number(o.minQty) : null })),
+    promotionOptions: promoOptionsSorted.map((o) => ({ code: o.code, name: o.name, pct: Number(o.pct), validTo: o.validTo ?? null, priority: priorityOf(o), minQty: isQtyProgram(o) ? Number(o.minQty) : null, qtyKey: qtyKeyOf(o.grp, row.sap_item_code) })),
     hasBuyGivePromo: giveawayOptions.length > 0,
     promoBuyQty: giveawayOptions[0]?.buyQty,
     promoGiveItemCode: giveawayOptions[0]?.giveItemCode || undefined,
@@ -749,7 +753,7 @@ export async function queryPricedProducts(
        -- today's auto-best default.
        SELECT JSON_ARRAYAGG(JSON_OBJECT(
          'code', pd.promotion_code, 'name', pd.promotion_name, 'pct', pd.disc_pct,
-         'validTo', DATE_FORMAT(pd.end_date, '%Y-%m-%d'), 'priority', pd.priority, 'minQty', pd.selling_qty,
+         'validTo', DATE_FORMAT(pd.end_date, '%Y-%m-%d'), 'priority', pd.priority, 'minQty', pd.selling_qty, 'grp', pd.selling_grp_code,
          'score', (${promoMatch.scoreSql})
        )) AS options
        FROM ${promoMatch.fromSql}
@@ -763,7 +767,7 @@ export async function queryPricedProducts(
        -- Same idea for every currently-valid buy-X-get-Y program.
        SELECT JSON_ARRAYAGG(JSON_OBJECT(
          'code', pd2.promotion_code, 'name', pd2.promotion_name, 'buyQty', pd2.selling_qty,
-         'giveCode', pd2.giving_item_code, 'giveName', pd2.giving_item_name, 'giveQty', pd2.giving_qty,
+         'giveCode', pd2.giving_item_code, 'giveName', pd2.giving_item_name, 'giveQty', pd2.giving_qty, 'grp', pd2.selling_grp_code,
          'validTo', DATE_FORMAT(pd2.end_date, '%Y-%m-%d'), 'priority', pd2.priority,
          'score', (${giveMatch.scoreSql})
        )) AS options

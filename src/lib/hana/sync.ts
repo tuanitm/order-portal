@@ -4,6 +4,7 @@ import { withTableLocks } from "@/lib/db/tableLock";
 import { swapInFreshTable } from "@/lib/db/idReset";
 import { getCompanyId } from "@/lib/config";
 import { queryHana, getHanaSchema } from "@/lib/hana/client";
+import { query } from "@/lib/db/connection";
 
 /** One row as returned by promotion_program.sql's final SELECT. */
 interface PromotionRow {
@@ -30,6 +31,8 @@ interface PromotionRow {
   giving_item_code: string | null;
   giving_item_name: string | null;
   giving_qty: number | null;
+  /** PM_SELLING_ITEMS.Type — '4' Item, 'UDO_PM_GRP_ITEM' Item Promotion Group, else Item group (OITB). */
+  sel_type: string | null;
 }
 
 function toMySQLDate(value: string | Date | null): string | null {
@@ -106,11 +109,22 @@ function stripBranch(sqlText: string, marker: string): string {
  * elsewhere for "applies to every customer" (see promotionMatchSql in
  * src/app/api/products/route.ts).
  */
+/** Has promotion_discount.sel_type (scripts/migrate_promotion_sel_type.mjs)? Checked once per process. */
+let selTypeReady: Promise<boolean> | null = null;
+export function promotionSelTypeReady(): Promise<boolean> {
+  selTypeReady ??= query<{ n: number }[]>(
+    `SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'promotion_discount' AND column_name = 'sel_type'`
+  ).then((r) => Number(r[0]?.n) > 0).catch(() => false);
+  const p = selTypeReady;
+  p.then((ok) => { if (!ok) selTypeReady = null; }); // re-check after the migration runs
+  return p;
+}
+
 export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: number; rowsSkipped: number }> {
   const schema = getHanaSchema();
   const sqlPath = join(/*turbopackIgnore: true*/ process.cwd(), "promotion_program.sql");
   let sqlText = readFileSync(sqlPath, "utf-8").replace(
-    /"@PM_HEADER"|"PM_APPLYBP"|"PM_SELLING_ITEMS"|"@PM_GRP_BP"|"PM_GRP_BP_DETAILS"|"@PM_GRP_ITEM"|"PM_GRP_ITEM_DETAILS"|"OCRD"|"OITM"/g,
+    /"@PM_HEADER"|"PM_APPLYBP"|"PM_SELLING_ITEMS"|"@PM_GRP_BP"|"PM_GRP_BP_DETAILS"|"@PM_GRP_ITEM"|"PM_GRP_ITEM_DETAILS"|"OCRD"|"OITM"|"OITB"/g,
     (m) => `"${schema}".${m}`
   );
 
@@ -133,6 +147,8 @@ export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: nu
   }
 
   const rows = await queryHana<PromotionRow>(sqlText);
+  // promotion_discount.sel_type (Item type) — after scripts/migrate_promotion_sel_type.mjs.
+  const withSelType = await promotionSelTypeReady();
 
   const values: unknown[][] = [];
   let rowsSkipped = 0;
@@ -176,6 +192,7 @@ export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: nu
       r.giving_qty,
       null, // priority — filled in under the table lock below
       now,
+      ...(withSelType ? [r.sel_type ?? null] : []),
     ]);
   }
 
@@ -188,7 +205,7 @@ export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: nu
            after_cus_disc, after_price_disc,
            bp_grp_code, bp_grp_name, bp_type, bp_code, bp_name,
            selling_grp_code, selling_grp_name, it_type, selling_item_code, selling_item_name,
-           disc_pct, selling_qty, giving_item_code, giving_item_name, giving_qty, priority, last_synced`;
+           disc_pct, selling_qty, giving_item_code, giving_item_name, giving_qty, priority, last_synced${withSelType ? ", sel_type" : ""}`;
   const PRIORITY_COL = 25; // position of `priority` in `columns` / each values row
   await withTableLocks(["promotion_discount"], () =>
     swapInFreshTable("promotion_discount", async (conn, fresh) => {

@@ -13,7 +13,7 @@ import {
 } from "@/lib/pricing/productPricing";
 import type { OrderLineInput } from "@/lib/orderCreate";
 import { isFocReason } from "@/lib/orderReasons";
-import { promoForQty } from "@/types/product";
+import { allocateFreeQty, promoForQty, programTotals, totalsQty } from "@/types/product";
 import type { ProductWithPricing } from "@/types/product";
 
 /**
@@ -217,10 +217,23 @@ export function buildOrderLines(
   requested: SelfCreateLineRequest[]
 ): { lines: OrderLineInput[]; problems: string[] } {
   const byCode = new Map(products.map((p) => [p.sapItemCode, p]));
+  // Minimum-quantity programs count all lines of the order they cover (programTotals); FOC lines don't.
+  const totals = programTotals(requested.filter((r) => !isFocReason(r.reasonCode ?? null)).map((r) => ({
+    qty: Math.floor(Number(r.quantity)) || 0, options: byCode.get(r.sapItemCode)?.promotionOptions ?? [],
+  })));
   const lines: OrderLineInput[] = [];
   const problems: string[] = [];
+  // The gift program each line uses, then the free quantity per line: an Item program counts its
+  // own line, a group program (Item Promotion Group / Item group) the group's lines together,
+  // with the free quantity on the group's biggest line — allocateFreeQty.
+  const giveawayFor = (r: SelfCreateLineRequest) => {
+    const p = byCode.get(r.sapItemCode);
+    if (!p || isFocReason(r.reasonCode ?? null) || r.giveawayKey === "none") return undefined;
+    return (r.giveawayKey && p.giveawayOptions.find((o) => giveawayKeyOf(o) === r.giveawayKey)) || p.giveawayOptions[0];
+  };
+  const freeByIndex = allocateFreeQty(requested.map((r) => ({ qty: Math.floor(Number(r.quantity)) || 0, give: giveawayFor(r) ?? null })));
 
-  for (const r of requested) {
+  for (const [index, r] of requested.entries()) {
     const p = byCode.get(r.sapItemCode);
     if (!p) {
       problems.push(`${r.sapItemCode}: not available for this customer in the selected warehouse`);
@@ -248,14 +261,12 @@ export function buildOrderLines(
       continue;
     }
 
-    const promo = promoForQty(p.promotionOptions, quantity, r.promotionCode);
+    const promo = promoForQty(p.promotionOptions, totalsQty(totals, quantity), r.promotionCode);
     const promoPct = promo ? Number(promo.pct) : 0;
     const combined = p.contractDiscPct + promoPct;
     const unitPrice = Math.max(0, p.basePrice * (1 - combined / 100));
-    const giveaway = r.giveawayKey === "none"
-      ? undefined
-      : (r.giveawayKey && p.giveawayOptions.find((o) => giveawayKeyOf(o) === r.giveawayKey)) || p.giveawayOptions[0];
-    const freeQty = giveaway ? freeQtyFor(quantity, giveaway.buyQty, giveaway.giveQty) : 0;
+    const giveaway = giveawayFor(r);
+    const freeQty = giveaway ? freeByIndex[index] : 0;
 
     lines.push({
       sapItemCode: p.sapItemCode,

@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useLocale } from "next-intl";
 import { restoreCartItems } from "@/lib/cartRestore";
-import type { CartPromo, ProductWithPricing } from "@/types/product";
+import { allocateFreeQty, programKey, promoForQty, type CartPromo, type ProductWithPricing } from "@/types/product";
 
 /** A same-item gift granted on top of a line's chosen free item (promotion "case c"). */
 export interface ExtraGift { code: string | null; name: string | null; buyQty: number; giveQty: number }
@@ -33,6 +33,10 @@ export interface CartItem {
   promoGiveQty?: number;
   promoGiveItemCode?: string;
   promoGiveItemName?: string;
+  /** What promoBuyQty counts (qtyKeyOf): "G:…" = the gift program counts every cart line of its group together. */
+  giveQtyKey?: string;
+  /** Free quantity of a group gift program, set by applyQtyPromos (the whole group's gift sits on its biggest line). */
+  groupFreeQty?: number;
   /** Promotion "case c": the same program also gives the bought item itself
    *  (see GiveawayOption.extra) — a second free line on top of the gift above. */
   extraGift?: ExtraGift;
@@ -52,9 +56,9 @@ export interface CartItem {
   /** The program picked on the card — the line's identity (getCartLineKey), unchanged when the
    *  quantity moves the line onto / off a minimum-quantity program. */
   promoPick?: string;
-  /** Program below / from the minimum quantity — applyQtyPromo re-prices the line from these. */
+  /** Program below the minimum / minimum-quantity programs it can move to — applyQtyPromos re-prices from these. */
   basePromo?: CartPromo;
-  qtyPromo?: CartPromo;
+  qtyPromos?: CartPromo[];
   giveawayCode?: string;
   giveawayName?: string;
   /** Display-only — drives the checkout page's "this will create N orders" brand-split preview.
@@ -69,6 +73,7 @@ export interface CartItem {
  * and updates immediately as the customer changes quantity in the cart.
  */
 export function calculateFreeQty(item: CartItem): number {
+  if (item.giveQtyKey?.startsWith("G:") && item.groupFreeQty !== undefined) return item.groupFreeQty;
   if (!item.promoBuyQty || !item.promoGiveQty) return 0;
   return Math.floor(item.quantity / item.promoBuyQty) * item.promoGiveQty;
 }
@@ -112,19 +117,41 @@ export function getCartLineKey(
 }
 
 /**
- * Re-price a line for its current quantity when it has a minimum-quantity program (qtyPromo):
- * from the minimum it takes that program's %, below it the base program's (e.g. GT261200030
- * 30 % from 200 pcs, else LEVEL3 25 %).
+ * Re-price the cart's lines that have minimum-quantity programs (qtyPromos). A minimum counts the
+ * whole cart: every line the program covers, together (e.g. GT261200032 32 % from 500: MINI 13
+ * BLUE 250 + PURPLE 250). From the minimum the line takes that program, below it basePromo — the
+ * same rule as the server (promoForQty / programTotals).
  */
-export function applyQtyPromo(item: CartItem): CartItem {
-  if (!item.qtyPromo?.minQty) return item;
-  const use = item.quantity >= item.qtyPromo.minQty ? item.qtyPromo : item.basePromo;
+export function applyQtyPromos(items: CartItem[]): CartItem[] {
+  const totals = new Map<string, number>();
+  for (const it of items) {
+    for (const k of new Set((it.qtyPromos ?? []).filter((p) => p.code).map(programKey))) totals.set(k, (totals.get(k) ?? 0) + it.quantity);
+  }
+  const priced = items.map((it) => applyQtyPromo(it, totals));
+  // Group gift programs: free quantity from the group's total, on its biggest line.
+  if (!priced.some((it) => it.giveQtyKey?.startsWith("G:"))) return priced;
+  const free = allocateFreeQty(priced.map((it) => ({
+    qty: it.quantity,
+    give: it.promoGiveItemCode && it.promoBuyQty && it.promoGiveQty
+      ? { code: it.giveawayCode ?? null, giveItemCode: it.promoGiveItemCode, buyQty: it.promoBuyQty, giveQty: it.promoGiveQty, qtyKey: it.giveQtyKey ?? null }
+      : null,
+  })));
+  return priced.map((it, i) => (it.giveQtyKey?.startsWith("G:") ? (it.groupFreeQty === free[i] ? it : { ...it, groupFreeQty: free[i] }) : it));
+}
+
+function applyQtyPromo(item: CartItem, totals: Map<string, number>): CartItem {
+  if (!item.qtyPromos?.length) return item;
+  const options = [
+    ...(item.basePromo ? [{ ...item.basePromo, code: item.basePromo.code ?? null, name: item.basePromo.name ?? null, minQty: null }] : []),
+    ...item.qtyPromos.map((p) => ({ ...p, code: p.code ?? null, name: p.name ?? null })),
+  ];
+  const use = promoForQty(options, (o) => (o.code && o.minQty ? totals.get(programKey(o)) ?? item.quantity : item.quantity), item.promoPick);
   const pct = use?.pct ?? 0;
   if (use?.code === item.promotionCode && pct === (item.promoDiscPct ?? 0)) return item;
   const combined = (item.contractDiscPct ?? 0) + pct;
   const unitPrice = Math.max(0, item.originalPrice * (1 - combined / 100));
   return {
-    ...item, unitPrice, promoDiscPct: pct, promotionCode: use?.code, promotionName: use?.name,
+    ...item, unitPrice, promoDiscPct: pct, promotionCode: use?.code ?? undefined, promotionName: use?.name ?? undefined,
     discountPercent: unitPrice < item.originalPrice ? Math.round(combined) : 0,
   };
 }
@@ -162,41 +189,41 @@ function cartReducer(state: CartState, action: CartAction): CartState {
       );
       if (existingIndex >= 0) {
         const newItems = [...state.items];
-        newItems[existingIndex] = applyQtyPromo({
+        newItems[existingIndex] = {
           ...newItems[existingIndex],
           quantity: newItems[existingIndex].quantity + action.payload.quantity,
-        });
-        return { ...state, items: newItems };
+        };
+        return { ...state, items: applyQtyPromos(newItems) };
       }
-      return { ...state, items: [...state.items, applyQtyPromo(action.payload)] };
+      return { ...state, items: applyQtyPromos([...state.items, action.payload]) };
     }
     case "REMOVE_ITEM":
       return {
         ...state,
-        items: state.items.filter((item) => getCartLineKey(item) !== action.payload),
+        items: applyQtyPromos(state.items.filter((item) => getCartLineKey(item) !== action.payload)),
       };
     case "UPDATE_QUANTITY": {
       if (action.payload.quantity <= 0) {
         return {
           ...state,
-          items: state.items.filter(
+          items: applyQtyPromos(state.items.filter(
             (item) => getCartLineKey(item) !== action.payload.lineKey
-          ),
+          )),
         };
       }
       return {
         ...state,
-        items: state.items.map((item) =>
+        items: applyQtyPromos(state.items.map((item) =>
           getCartLineKey(item) === action.payload.lineKey
-            ? applyQtyPromo({ ...item, quantity: action.payload.quantity })
+            ? { ...item, quantity: action.payload.quantity }
             : item
-        ),
+        )),
       };
     }
     case "CLEAR_CART":
       return { ...state, items: [] };
     case "SET_ITEMS":
-      return { ...state, items: action.payload };
+      return { ...state, items: applyQtyPromos(action.payload) };
     case "TOGGLE_CART":
       return { ...state, isOpen: !state.isOpen };
     case "OPEN_CART":

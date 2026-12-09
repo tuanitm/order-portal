@@ -5,6 +5,7 @@ import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { getPromotionAllowedGroups, buildPromotionScopeFilter } from "@/lib/adminScope";
 import { withTableLocks, TableLockBusyError } from "@/lib/db/tableLock";
 import type { AdminSession } from "@/lib/auth/adminSession";
+import { promotionSelTypeReady } from "@/lib/hana/sync";
 
 /** Who may set a program's priority: Admin, Accountant, System Admin (not Sales). */
 function canEditPromotionPriority(session: AdminSession): boolean {
@@ -105,7 +106,8 @@ export async function GET(request: NextRequest) {
     `SELECT id, doc_entry, promotion_code, promotion_name, begin_date, end_date,
             bp_grp_code, bp_grp_name, bp_code, bp_name,
             selling_grp_code, selling_grp_name, selling_item_code, selling_item_name,
-            disc_pct, selling_qty, giving_item_code, giving_item_name, giving_qty, priority, last_synced
+            disc_pct, selling_qty, giving_item_code, giving_item_name, giving_qty, priority, last_synced,
+            ${(await promotionSelTypeReady()) ? "sel_type" : "NULL AS sel_type"}
      FROM promotion_discount ${whereSql}
      ORDER BY begin_date DESC, promotion_code, bp_code, selling_item_code
      LIMIT ? OFFSET ?`,

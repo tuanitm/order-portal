@@ -19,6 +19,7 @@ interface Item {
 
 const ICON: Record<string, string> = {
   so_approval_request: "📝", so_approved: "✅", so_rejected: "⛔", so_stage_approved: "➡️", so_undone: "↶", ar_approval_request: "🧮",
+  order_created: "🛒", order_edited: "✏️", order_cancelled: "🚫", order_qty_confirmed: "🔢", order_remark_edited: "📝", order_message: "💬",
 };
 
 /** Ask other components (SO Approval list, Orders list) to refresh their NEW markers. */

@@ -5,6 +5,7 @@ import { createOrdersFromLines, type OrderLineInput } from "@/lib/orderCreate";
 import { getCompanyId } from "@/lib/config";
 import { getSessionUser } from "@/lib/auth/session";
 import { audited, logAuditEvent } from "@/lib/auditLog";
+import { notifyCustomerOrder } from "@/lib/customerOrderNotifications";
 import { getCustomerAddressBook } from "@/lib/customerAddresses";
 import { getOrderVatTotals } from "@/lib/vatRates";
 
@@ -100,6 +101,9 @@ async function POSTHandler(request: NextRequest) {
     // Checked out → the saved cart is empty (the storefront clears it too; this covers a failed save).
     await query(`UPDATE customer_carts SET items = '[]', item_count = 0 WHERE company_id = ? AND user_id = ?`, [companyId, user.id])
       .catch(() => undefined); // before scripts/migrate_customer_carts.mjs there's no saved cart
+
+    // Admin(s) in charge of each new order — staff bell (best effort, never fails the order).
+    for (const o of createdOrders) notifyCustomerOrder(o.orderId, "order_created", { actor: user.sapCardName || user.fullName || user.email });
 
     await logAuditEvent({
       actorType: "customer", actorId: user.id, actorLabel: user.email || user.fullName,

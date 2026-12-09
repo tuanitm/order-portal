@@ -5,6 +5,7 @@ import { getSessionUser } from "@/lib/auth/session";
 import { postOrderMessage } from "@/lib/orderMessages";
 import { recalculateOrderTotals } from "@/lib/orderTotals";
 import { audited } from "@/lib/auditLog";
+import { notifyCustomerOrder } from "@/lib/customerOrderNotifications";
 
 /**
  * POST /api/orders/[id]/lines/[lineId]/confirm — Body: { accept: boolean }.
@@ -69,6 +70,10 @@ async function POSTHandler(
       : `Rejected the adjusted quantity (${line.confirm_qty}) for ${line.item_name} (${line.sap_item_code}) — please follow up.`
   );
 
+  notifyCustomerOrder(orderId, "order_qty_confirmed", {
+    actor: user.sapCardName || user.fullName || user.email,
+    detail: `${body.accept ? "Accepted" : "Rejected"} ${line.confirm_qty} × ${line.sap_item_code}`,
+  });
   return NextResponse.json({ success: true });
 }
 
