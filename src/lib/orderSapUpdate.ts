@@ -84,6 +84,19 @@ export async function resolveSapOrderTarget(order: {
   if (Number(copied[0]?.n) > 0) {
     throw new Error(`SAP Sales Order ${docNum} is already (partly) delivered or invoiced — it can't be updated`);
   }
+  // SAP refuses any change while its own approval request on the SO is pending
+  // (234000128 "Cannot update documents awaiting approval") — say so before the edit, not after.
+  const req = (await queryHana<{ WddCode: number; Name: string | null; Waiting: string | null }>(
+    `SELECT W."WddCode", T."Name",
+            (SELECT STRING_AGG(U."USER_CODE", ', ') FROM ${s}."WDD1" D JOIN ${s}."OUSR" U ON U."USERID" = D."UserID"
+              WHERE D."WddCode" = W."WddCode" AND D."StepCode" = W."CurrStep" AND D."Status" = 'W') AS "Waiting"
+       FROM ${s}."OWDD" W LEFT JOIN ${s}."OWTM" T ON T."WtmCode" = W."WtmCode"
+      WHERE W."ObjType" = '17' AND W."DocEntry" = ${Number(head.DocEntry)} AND W."Status" = 'W'
+        AND W."WddCode" = (SELECT MAX(X."WddCode") FROM ${s}."OWDD" X WHERE X."ObjType" = '17' AND X."DocEntry" = W."DocEntry")`
+  ))[0];
+  if (req) {
+    throw new Error(`SAP Sales Order ${docNum} is waiting for approval in SAP (request #${req.WddCode}${req.Name ? `, ${req.Name}` : ""}${req.Waiting ? ` — waiting for ${req.Waiting}` : ""}). SAP doesn't allow changes until it is approved or rejected in SO Approval.`);
+  }
   return { kind: "order", docEntry: Number(head.DocEntry), docNum, docDate: head.DocDate ?? null, dataStatus: head.U_DataStatus ?? null };
 }
 
