@@ -21,7 +21,7 @@ const MAX_BYTES = 1_000_000;
 /** Known CartItem fields only — anything else in the body is dropped. */
 const STRING_FIELDS = [
   "sapItemCode", "itemName", "uom", "imageUrl", "promoGiveItemCode", "promoGiveItemName", "remark",
-  "promotionCode", "promotionName", "giveawayCode", "giveawayName", "brandCode", "brandName",
+  "promotionCode", "promotionName", "giveawayCode", "giveawayName", "brandCode", "brandName", "promoPick",
 ] as const;
 const NUMBER_FIELDS = [
   "unitPrice", "originalPrice", "quantity", "discountPercent", "promoBuyQty", "promoGiveQty", "periodDiscPct", "contractDiscPct", "promoDiscPct",
@@ -40,6 +40,13 @@ function cleanLine(raw: unknown): Record<string, unknown> | null {
   const g = r.extraGift as Record<string, unknown> | undefined;
   if (g && typeof g === "object" && Number(g.buyQty) > 0 && Number(g.giveQty) > 0) {
     out.extraGift = { code: typeof g.code === "string" ? g.code : null, name: typeof g.name === "string" ? g.name : null, buyQty: Number(g.buyQty), giveQty: Number(g.giveQty) };
+  }
+  for (const k of ["basePromo", "qtyPromo"] as const) {
+    const p = r[k] as Record<string, unknown> | undefined;
+    if (p && typeof p === "object" && Number.isFinite(Number(p.pct))) {
+      out[k] = { code: typeof p.code === "string" ? p.code.slice(0, 50) : undefined, name: typeof p.name === "string" ? p.name.slice(0, 200) : undefined,
+        pct: Number(p.pct), minQty: Number(p.minQty) > 1 ? Number(p.minQty) : undefined };
+    }
   }
   out.sapItemCode = code;
   out.quantity = qty;

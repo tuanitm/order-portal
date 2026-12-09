@@ -6,7 +6,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { useCart, CartItem, getCartLineKey } from "@/hooks/useCart";
 import { useShowAvailable, useShowDiscounts } from "@/hooks/useAppName";
 import QtyInput from "@/components/common/QtyInput";
-import type { ProductWithPricing } from "@/types/product";
+import { cartPromoFields, promoForQty, promoMinLabel, type ProductWithPricing } from "@/types/product";
 
 function formatPrice(amount: number): string {
   return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(amount) + "₫";
@@ -85,7 +85,6 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
 
   const selectedPromo = promoOptions.find((o) => o.code === selectedPromoCode) ?? promoOptions[0];
   const selectedGiveaway = giveawayOverride ?? giveawayOptionsList[0];
-  const effectivePromoPct = selectedPromo?.pct ?? 0;
 
   // This card's own cart line identity — includes the chosen free item, so
   // two ProductCards for the same selling item but different pairings each
@@ -102,6 +101,10 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
   // sidebar (the sidebar no longer auto-opens on add — see useCart's
   // ADD_ITEM case).
   const cartQty = items.find((i) => getCartLineKey(i) === lineKey)?.quantity ?? 0;
+  // The program the line gets at its quantity in the cart (1 before it's added) — a
+  // minimum-quantity program (e.g. "from 200") only once the line reaches it.
+  const appliedPromo = promoForQty(promoOptions, Math.max(cartQty, 1), selectedPromo?.code);
+  const effectivePromoPct = appliedPromo?.pct ?? 0;
 
   // product.basePrice is already net of Period Discount (see
   // mapRowToProductWithPricing) — Contract and Promotion Discount are each
@@ -143,8 +146,9 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
       periodDiscPct: product.periodDiscPct,
       contractDiscPct: product.contractDiscPct,
       promoDiscPct: effectivePromoPct,
-      promotionCode: selectedPromo?.code ?? undefined,
-      promotionName: selectedPromo?.name ?? undefined,
+      promotionCode: appliedPromo?.code ?? undefined,
+      promotionName: appliedPromo?.name ?? undefined,
+      ...cartPromoFields(promoOptions, selectedPromo?.code),
       giveawayCode: selectedGiveaway?.code ?? undefined,
       giveawayName: selectedGiveaway?.name ?? undefined,
       brandCode: product.brandCode,
@@ -193,7 +197,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
     >
       {promoOptions.map((o) => (
         <option key={o.code ?? o.name ?? Math.random()} value={o.code ?? ""}>
-          {(o.name || o.code || t("product.promotion"))} (-{o.pct}%)
+          {(o.name || o.code || t("product.promotion"))} (-{o.pct}%{promoMinLabel(o)})
         </option>
       ))}
     </select>

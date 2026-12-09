@@ -148,6 +148,8 @@ interface PromoOptionRow {
   validTo?: string | null;
   /** promotion_discount.priority — portal-set, 1 = first; null = none. */
   priority?: number | null;
+  /** promotion_discount.selling_qty — > 1 = minimum line quantity (see promoForQty). */
+  minQty?: number | null;
   score: number;
 }
 
@@ -308,6 +310,8 @@ export function byPriority(a: { priority?: number | null }, b: { priority?: numb
   return pa - pb;
 }
 
+const isQtyProgram = (o: { minQty?: number | string | null }) => Number(o.minQty ?? 0) > 1;
+
 export function mapRowToProductWithPricing(row: ProductRow): ProductWithPricing {
   const sapBasePrice = Number(row.base_price); // items.base_price (S01) — only used as the fallback when there's no channel price row at all
   const channelPrice = row.channel_price !== null ? Number(row.channel_price) : null;
@@ -328,7 +332,9 @@ export function mapRowToProductWithPricing(row: ProductRow): ProductWithPricing 
   // the full list lets the customer choose a different one on the card.
   const promoOptionsSorted = dedupeByIdentity(
     parseJsonArray<PromoOptionRow>(row.promo_options_json)
-      .sort((a, b) => byPriority(a, b) || b.score - a.score || Number(b.pct) - Number(a.pct)),
+      // Minimum-quantity programs after the plain ones: index 0 stays the default for any
+      // quantity; promoForQty switches a line to a quantity program once it reaches its minimum.
+      .sort((a, b) => Number(isQtyProgram(a)) - Number(isQtyProgram(b)) || byPriority(a, b) || b.score - a.score || Number(b.pct) - Number(a.pct)),
     (o) => o.code ?? o.name ?? ""
   );
   // Identity includes giveCode — see dedupeByIdentity's own comment on why
@@ -345,7 +351,9 @@ export function mapRowToProductWithPricing(row: ProductRow): ProductWithPricing 
     giveItemCode: o.giveCode, giveItemName: o.giveName, giveQty: Number(o.giveQty), validTo: o.validTo ?? null, priority: priorityOf(o),
   })));
 
-  const promoDiscPct = promoOptionsSorted[0] ? Number(promoOptionsSorted[0].pct) : 0;
+  // The default at quantity 1 — never a minimum-quantity program.
+  const defaultPromo = promoOptionsSorted.find((o) => !isQtyProgram(o));
+  const promoDiscPct = defaultPromo ? Number(defaultPromo.pct) : 0;
 
   // Step 1: Channel Price -> Step 2: Period Discount Price. This Step 2
   // result is the "base price" shown to the customer (strikethrough/
@@ -396,14 +404,14 @@ export function mapRowToProductWithPricing(row: ProductRow): ProductWithPricing 
     periodDiscValidTo: row.period_disc_valid_to ?? null,
     contractDiscValidTo: row.contract_disc_valid_to ?? null,
     hasPromotion: promoDiscPct > 0,
-    promotionTitle: promoOptionsSorted[0] ? promoOptionsSorted[0].name || undefined : undefined,
-    promotionCode: promoOptionsSorted[0] ? promoOptionsSorted[0].code || undefined : undefined,
+    promotionTitle: defaultPromo ? defaultPromo.name || undefined : undefined,
+    promotionCode: defaultPromo ? defaultPromo.code || undefined : undefined,
     // Every currently-valid candidate program, best first (index 0 matches
     // promoDiscPct/promotionTitle/promotionCode above) — the product card
     // only shows a picker when this has more than one entry; `undefined`ed
     // `code`/`name` (a legacy Excel-import-sourced row with no bp_type/
     // it_type-derived program identity) still shows up so the pct is visible.
-    promotionOptions: promoOptionsSorted.map((o) => ({ code: o.code, name: o.name, pct: Number(o.pct), validTo: o.validTo ?? null, priority: priorityOf(o) })),
+    promotionOptions: promoOptionsSorted.map((o) => ({ code: o.code, name: o.name, pct: Number(o.pct), validTo: o.validTo ?? null, priority: priorityOf(o), minQty: isQtyProgram(o) ? Number(o.minQty) : null })),
     hasBuyGivePromo: giveawayOptions.length > 0,
     promoBuyQty: giveawayOptions[0]?.buyQty,
     promoGiveItemCode: giveawayOptions[0]?.giveItemCode || undefined,
@@ -741,13 +749,12 @@ export async function queryPricedProducts(
        -- today's auto-best default.
        SELECT JSON_ARRAYAGG(JSON_OBJECT(
          'code', pd.promotion_code, 'name', pd.promotion_name, 'pct', pd.disc_pct,
-         'validTo', DATE_FORMAT(pd.end_date, '%Y-%m-%d'), 'priority', pd.priority,
+         'validTo', DATE_FORMAT(pd.end_date, '%Y-%m-%d'), 'priority', pd.priority, 'minQty', pd.selling_qty,
          'score', (${promoMatch.scoreSql})
        )) AS options
        FROM ${promoMatch.fromSql}
        WHERE pd.company_id = ?
          AND pd.disc_pct IS NOT NULL
-         AND (pd.selling_qty IS NULL OR pd.selling_qty <= 1)
          AND (pd.begin_date IS NULL OR pd.begin_date <= CURDATE())
          AND (pd.end_date IS NULL OR pd.end_date >= CURDATE())
          AND ${promoMatch.bpSql}

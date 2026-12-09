@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { localizeError } from "@/lib/i18n/localizeError";
-import type { ProductWithPricing } from "@/types/product";
+import { promoMinLabel, type ProductWithPricing } from "@/types/product";
 import { previewLine, giveawayKeyOf } from "@/lib/orderLinePreview";
 
 /**
@@ -302,7 +302,7 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
                             {p && p.promotionOptions.length > 1 && (
                               <label style={{ display: "block", fontSize: "0.75rem", marginTop: 4 }}>{t("promotion")}:{" "}
                                 <select value={l.promotionCode ?? ""} onChange={(e) => change((ls) => ls.map((y) => (y.key === l.key ? { ...y, promotionCode: e.target.value || null } : y)))}>
-                                  {p.promotionOptions.map((o) => <option key={o.code ?? ""} value={o.code ?? ""}>{o.name || o.code} (−{Number(o.pct)}%)</option>)}
+                                  {p.promotionOptions.map((o) => <option key={o.code ?? ""} value={o.code ?? ""}>{o.name || o.code} (−{Number(o.pct)}%{promoMinLabel(o)})</option>)}
                                 </select>
                               </label>
                             )}

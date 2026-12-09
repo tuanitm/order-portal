@@ -24,6 +24,49 @@ export interface GiftRule { code: string | null; name: string | null; buyQty: nu
  */
 export interface GiveawayOption extends GiftRule { extra?: GiftRule }
 
+/** One percent-discount program for an item. `minQty` (promotion_discount.selling_qty > 1, e.g.
+ *  GT261200030 "from 200 pcs") = it only applies to a line of at least that quantity — see promoForQty. */
+export interface PromotionOption { code: string | null; name: string | null; pct: number; validTo?: string | null; priority?: number | null; minQty?: number | null }
+
+/**
+ * The percent-discount program a line of `qty` gets. Programs without a minimum keep their order
+ * (index 0 = today's default); a minimum-quantity program the line reaches replaces that default
+ * automatically. A program the user picked is kept while it applies — except the plain default,
+ * which counts as "automatic" so the line still moves up to a quantity program at its minimum.
+ */
+export function promoForQty<T extends PromotionOption>(options: T[], qty: number, picked?: string | null): T | undefined {
+  const fits = (o: T) => !o.minQty || qty >= o.minQty;
+  const plainDefault = options.find((o) => !o.minQty);
+  const auto = options.find((o) => !!o.minQty && fits(o)) ?? plainDefault;
+  if (picked) {
+    const p = options.find((o) => o.code === picked);
+    if (p && fits(p) && p !== plainDefault) return p;
+  }
+  return auto;
+}
+
+/** A program as a storefront cart line carries it (see CartItem.basePromo / qtyPromo). */
+export interface CartPromo { code?: string; name?: string; pct: number; minQty?: number }
+
+/**
+ * Cart-line fields for the program the customer picked on the card, so the cart can re-price the
+ * line when its quantity changes (applyQtyPromo): `basePromo` below the minimum, `qtyPromo` from it.
+ * Same rule as promoForQty.
+ */
+export function cartPromoFields(options: PromotionOption[], pickedCode?: string | null): { promoPick?: string; basePromo?: CartPromo; qtyPromo?: CartPromo } {
+  const plain = options.find((o) => !o.minQty);
+  const picked = (pickedCode ? options.find((o) => o.code === pickedCode) : undefined) ?? plain ?? options[0];
+  const asCart = (o?: PromotionOption): CartPromo | undefined =>
+    o ? { code: o.code ?? undefined, name: o.name ?? undefined, pct: Number(o.pct), minQty: o.minQty ?? undefined } : undefined;
+  if (!picked) return {};
+  const qty = picked.minQty ? picked : picked === plain ? options.find((o) => !!o.minQty) : undefined;
+  const base = picked.minQty ? plain : picked;
+  return { promoPick: picked.code ?? undefined, basePromo: asCart(base), qtyPromo: asCart(qty) };
+}
+
+/** "from 200" label for a minimum-quantity program, else "". */
+export const promoMinLabel = (o: { minQty?: number | null }) => (o.minQty ? ` · from ${o.minQty}` : "");
+
 export interface ProductWithPricing extends Product {
   /** The customer's price-list (channel) price before Period Discount — the default FOC Price of a FOC line. */
   listPrice?: number;
@@ -43,7 +86,7 @@ export interface ProductWithPricing extends Product {
   promotionCode?: string;
   /** Every currently-valid percent-discount program for this item, best-match first (index 0 matches promoDiscPct/promotionTitle/promotionCode above).
    *  Length > 1 means the customer qualifies for more than one program at once — the product card shows a picker only in that case. */
-  promotionOptions: { code: string | null; name: string | null; pct: number; validTo?: string | null; priority?: number | null }[];
+  promotionOptions: PromotionOption[];
   /** Buy-X-get-Y ("bonus item") promotion, independent of the percent discount above. */
   hasBuyGivePromo: boolean;
   promoBuyQty?: number;

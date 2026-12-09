@@ -9,7 +9,7 @@ import { useIsMobile, STAFF_MOBILE_QUERY } from "@/hooks/useIsMobile";
 
 /** On a phone, moving the focus pops the keyboard over the form — only the first field (customer) is focused there. */
 const onPhone = () => typeof window !== "undefined" && window.matchMedia(STAFF_MOBILE_QUERY).matches;
-import type { ProductWithPricing } from "@/types/product";
+import { promoForQty, promoMinLabel, type ProductWithPricing } from "@/types/product";
 import { IMPORT_TEMPLATE_COLUMNS_EN, IMPORT_TEMPLATE_COLUMNS_VI } from "@/lib/importTemplate";
 
 /**
@@ -193,7 +193,7 @@ function priceLine(line: Line) {
     const focTotal = Math.round(line.focTotal ?? focPrice * line.qty);
     return { promoPct: 0, unit: 0, total: 0, base: 0, giveaway: undefined, freeQty: 0, extraQty: 0, foc: true, focPrice, focTotal };
   }
-  const promo = p.promotionOptions.find((o) => o.code === line.promotionCode) ?? p.promotionOptions[0];
+  const promo = promoForQty(p.promotionOptions, line.qty, line.promotionCode);
   const promoPct = promo ? Number(promo.pct) : 0;
   const unit = Math.max(0, p.basePrice * (1 - (p.contractDiscPct + promoPct) / 100));
   const giveaway = p.giveawayOptions.find((o) => giveawayKeyOf(o) === line.giveawayKey) ?? p.giveawayOptions[0];
@@ -1254,7 +1254,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                 icon="🏷"
                                 value={line.promotionCode ?? ""}
                                 onChange={(key) => updateLine(line.uid, { promotionCode: key || null })}
-                                options={p.promotionOptions.map((o) => ({ key: o.code ?? "", short: `${o.code ?? "—"} · ${Number(o.pct)}%`, full: o.name || o.code || "" }))}
+                                options={p.promotionOptions.map((o) => ({ key: o.code ?? "", short: `${o.code ?? "—"} · ${Number(o.pct)}%${promoMinLabel(o)}`, full: o.name || o.code || "" }))}
                               />
                             )}
                             {p.giveawayOptions.length > 0 && (
@@ -1396,7 +1396,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                     onChange={(key) => updateLine(line.uid, { promotionCode: key || null })}
                                     options={p.promotionOptions.map((o) => ({
                                       key: o.code ?? "",
-                                      short: `${o.code ?? "—"} · ${Number(o.pct)}%`,
+                                      short: `${o.code ?? "—"} · ${Number(o.pct)}%${promoMinLabel(o)}`,
                                       full: o.name || o.code || "",
                                     }))}
                                   />
@@ -1731,7 +1731,7 @@ function ImportProgramPrompt({ choice, onChange, onCancel, onApply }: {
             const excel = choice.qty.get(p.sapItemCode.toUpperCase()) ?? 0;
             const split = choice.splits.get(p.sapItemCode)!;
             const unitFor = (promoCode: string | null) => {
-              const o = p.promotionOptions.find((x) => x.code === promoCode) ?? p.promotionOptions[0];
+              const o = promoForQty(p.promotionOptions, Math.max(excel, 1), promoCode);
               return Math.max(0, p.basePrice * (1 - (p.contractDiscPct + (o ? Number(o.pct) : 0)) / 100));
             };
             return (
@@ -1749,7 +1749,7 @@ function ImportProgramPrompt({ choice, onChange, onCancel, onApply }: {
                     <span style={{ ...label, marginBottom: 0 }}>🏷 Promotion discount</span>
                     <select value={split.promotionCode ?? ""} onChange={(e) => onChange(p.sapItemCode, { promotionCode: e.target.value || null })}
                       style={{ ...styles.input, padding: "0.25rem 0.5rem" }}>
-                      {p.promotionOptions.map((o) => <option key={o.code ?? ""} value={o.code ?? ""}>{o.code ?? "—"} · {Number(o.pct)}% {o.name ?? ""}</option>)}
+                      {p.promotionOptions.map((o) => <option key={o.code ?? ""} value={o.code ?? ""}>{o.code ?? "—"} · {Number(o.pct)}%{promoMinLabel(o)} {o.name ?? ""}</option>)}
                     </select>
                   </label>
                 )}
@@ -1799,7 +1799,7 @@ function ImportProgramPrompt({ choice, onChange, onCancel, onApply }: {
                           <tr key={key} onClick={() => pick(p, split, key)} style={{ cursor: "pointer", background: q > 0 ? "rgba(43,188,179,0.10)" : undefined }}>
                             <td style={cell}>{radio(p, split, key, q > 0)}</td>
                             <td style={cell}>
-                              <b>{o.code ?? "—"} · {Number(o.pct)}%</b>{prioBadge(o.priority)}
+                              <b>{o.code ?? "—"} · {Number(o.pct)}%{promoMinLabel(o)}</b>{prioBadge(o.priority)}
                               <div style={{ ...hint, marginTop: 0 }}>{o.name}</div>
                             </td>
                             <td style={{ ...cell, color: free > 0 ? "#059669" : "var(--text-tertiary, #94A3B8)", fontWeight: 700, whiteSpace: "nowrap" }}>

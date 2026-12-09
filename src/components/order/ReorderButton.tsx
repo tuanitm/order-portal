@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { useCart } from "@/hooks/useCart";
-import type { ProductWithPricing } from "@/types/product";
+import { cartPromoFields, type ProductWithPricing } from "@/types/product";
 
 interface OrderLineRow {
   sap_item_code: string;
@@ -76,6 +76,7 @@ export default function ReorderButton({ orderId, size = "sm" }: { orderId: numbe
           promoDiscPct: product.promoDiscPct,
           promotionCode: product.promotionCode,
           promotionName: product.promotionTitle,
+          ...cartPromoFields(product.promotionOptions ?? [], product.promotionCode),
           giveawayCode: product.giveawayCode,
           giveawayName: product.giveawayOptions?.[0]?.name ?? undefined,
           brandCode: product.brandCode,

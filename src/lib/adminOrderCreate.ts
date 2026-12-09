@@ -13,6 +13,7 @@ import {
 } from "@/lib/pricing/productPricing";
 import type { OrderLineInput } from "@/lib/orderCreate";
 import { isFocReason } from "@/lib/orderReasons";
+import { promoForQty } from "@/types/product";
 import type { ProductWithPricing } from "@/types/product";
 
 /**
@@ -247,7 +248,7 @@ export function buildOrderLines(
       continue;
     }
 
-    const promo = (r.promotionCode && p.promotionOptions.find((o) => o.code === r.promotionCode)) || p.promotionOptions[0];
+    const promo = promoForQty(p.promotionOptions, quantity, r.promotionCode);
     const promoPct = promo ? Number(promo.pct) : 0;
     const combined = p.contractDiscPct + promoPct;
     const unitPrice = Math.max(0, p.basePrice * (1 - combined / 100));

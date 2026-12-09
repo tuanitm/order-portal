@@ -1,6 +1,6 @@
 import type { CartItem } from "@/hooks/useCart";
 import { getCartLineKey } from "@/hooks/useCart";
-import type { ProductWithPricing } from "@/types/product";
+import { cartPromoFields, promoForQty, type ProductWithPricing } from "@/types/product";
 
 /**
  * Re-prices a saved cart (GET /api/cart) from the customer's CURRENT prices
@@ -37,14 +37,16 @@ export function restoreCartItems(saved: CartItem[], products: ProductWithPricing
     const promoOptions = product.promotionOptions ?? [];
     const giveOptions = product.giveawayOptions ?? [];
     // The program the customer chose, while it still applies.
-    const promoKept = s.promotionCode ? promoOptions.find((o) => o.code === s.promotionCode) : undefined;
+    const qty = Number(s.quantity) > 0 ? Number(s.quantity) : 1;
+    const pick = s.promoPick ?? s.promotionCode;
+    const promoKept = pick ? promoOptions.find((o) => o.code === pick) : undefined;
     const giveKept = s.promoGiveItemCode
       ? giveOptions.find((o) => (o.code ?? undefined) === (s.giveawayCode ?? undefined) && o.giveItemCode === s.promoGiveItemCode)
         ?? giveOptions.find((o) => o.giveItemCode === s.promoGiveItemCode)
       : undefined;
-    const promo = promoKept ?? promoOptions[0];
+    const promo = promoForQty(promoOptions, qty, promoKept?.code);
     const give = giveKept ?? giveOptions[0];
-    if ((s.promotionCode && !promoKept) || (s.promoGiveItemCode && !giveKept)) changed.push(label(product.sapItemCode, s.itemName));
+    if ((pick && !promoKept) || (s.promoGiveItemCode && !giveKept)) changed.push(label(product.sapItemCode, s.itemName));
 
     const promoPct = promo?.pct ?? 0;
     const combined = product.contractDiscPct + promoPct;
@@ -70,6 +72,7 @@ export function restoreCartItems(saved: CartItem[], products: ProductWithPricing
       promoDiscPct: promoPct,
       promotionCode: promo?.code ?? undefined,
       promotionName: promo?.name ?? undefined,
+      ...cartPromoFields(promoOptions, promoKept?.code),
       giveawayCode: give?.code ?? undefined,
       giveawayName: give?.name ?? undefined,
       brandCode: product.brandCode,

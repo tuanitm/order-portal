@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useLocale } from "next-intl";
 import { restoreCartItems } from "@/lib/cartRestore";
-import type { ProductWithPricing } from "@/types/product";
+import type { CartPromo, ProductWithPricing } from "@/types/product";
 
 /** A same-item gift granted on top of a line's chosen free item (promotion "case c"). */
 export interface ExtraGift { code: string | null; name: string | null; buyQty: number; giveQty: number }
@@ -49,6 +49,12 @@ export interface CartItem {
    *  so the SAP push uses the SAME program instead of re-deriving a possibly-different "best" match. */
   promotionCode?: string;
   promotionName?: string;
+  /** The program picked on the card — the line's identity (getCartLineKey), unchanged when the
+   *  quantity moves the line onto / off a minimum-quantity program. */
+  promoPick?: string;
+  /** Program below / from the minimum quantity — applyQtyPromo re-prices the line from these. */
+  basePromo?: CartPromo;
+  qtyPromo?: CartPromo;
   giveawayCode?: string;
   giveawayName?: string;
   /** Display-only — drives the checkout page's "this will create N orders" brand-split preview.
@@ -93,15 +99,34 @@ export function calculateExtraFreeQty(item: Pick<CartItem, "quantity" | "extraGi
  * silently keep only the first line's price/program for the combined qty.
  */
 export function getCartLineKey(
-  item: Pick<CartItem, "sapItemCode" | "giveawayCode" | "promoGiveItemCode" | "promotionCode">
+  item: Pick<CartItem, "sapItemCode" | "giveawayCode" | "promoGiveItemCode" | "promotionCode"> & { promoPick?: string }
 ): string {
   if (item.promoGiveItemCode) {
     return `${item.sapItemCode}::${item.giveawayCode ?? ""}::${item.promoGiveItemCode}`;
   }
-  if (item.promotionCode) {
-    return `${item.sapItemCode}::promo::${item.promotionCode}`;
+  const promo = item.promoPick ?? item.promotionCode;
+  if (promo) {
+    return `${item.sapItemCode}::promo::${promo}`;
   }
   return item.sapItemCode;
+}
+
+/**
+ * Re-price a line for its current quantity when it has a minimum-quantity program (qtyPromo):
+ * from the minimum it takes that program's %, below it the base program's (e.g. GT261200030
+ * 30 % from 200 pcs, else LEVEL3 25 %).
+ */
+export function applyQtyPromo(item: CartItem): CartItem {
+  if (!item.qtyPromo?.minQty) return item;
+  const use = item.quantity >= item.qtyPromo.minQty ? item.qtyPromo : item.basePromo;
+  const pct = use?.pct ?? 0;
+  if (use?.code === item.promotionCode && pct === (item.promoDiscPct ?? 0)) return item;
+  const combined = (item.contractDiscPct ?? 0) + pct;
+  const unitPrice = Math.max(0, item.originalPrice * (1 - combined / 100));
+  return {
+    ...item, unitPrice, promoDiscPct: pct, promotionCode: use?.code, promotionName: use?.name,
+    discountPercent: unitPrice < item.originalPrice ? Math.round(combined) : 0,
+  };
 }
 
 // ── Cart State ──
@@ -137,13 +162,13 @@ function cartReducer(state: CartState, action: CartAction): CartState {
       );
       if (existingIndex >= 0) {
         const newItems = [...state.items];
-        newItems[existingIndex] = {
+        newItems[existingIndex] = applyQtyPromo({
           ...newItems[existingIndex],
           quantity: newItems[existingIndex].quantity + action.payload.quantity,
-        };
+        });
         return { ...state, items: newItems };
       }
-      return { ...state, items: [...state.items, action.payload] };
+      return { ...state, items: [...state.items, applyQtyPromo(action.payload)] };
     }
     case "REMOVE_ITEM":
       return {
@@ -163,7 +188,7 @@ function cartReducer(state: CartState, action: CartAction): CartState {
         ...state,
         items: state.items.map((item) =>
           getCartLineKey(item) === action.payload.lineKey
-            ? { ...item, quantity: action.payload.quantity }
+            ? applyQtyPromo({ ...item, quantity: action.payload.quantity })
             : item
         ),
       };

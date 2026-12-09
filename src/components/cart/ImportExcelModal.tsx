@@ -5,7 +5,7 @@ import { useTranslations, useLocale } from "next-intl";
 import * as XLSX from "xlsx";
 import { useCart, calculateExtraFreeQty, type CartItem, type ExtraGift } from "@/hooks/useCart";
 import { IMPORT_TEMPLATE_COLUMNS_EN, IMPORT_TEMPLATE_COLUMNS_VI } from "@/lib/importTemplate";
-import type { ProductWithPricing } from "@/types/product";
+import { cartPromoFields, promoForQty, promoMinLabel, type ProductWithPricing } from "@/types/product";
 
 const MAX_CODES = 500;
 
@@ -107,13 +107,19 @@ function hasPriority(o: { priority?: number | null } | undefined): boolean {
 
 /** This line's own percent-discount %, after any promoOverride. */
 function effectivePromoPct(line: ImportLine): number {
-  return line.promoOverride ? Number(line.promoOverride.pct) : line.product.promoDiscPct;
+  const o = appliedPromo(line);
+  return o ? Number(o.pct) : 0;
+}
+
+/** The program this line gets at its quantity — a minimum-quantity program only from its minimum (promoForQty). */
+function appliedPromo(line: ImportLine) {
+  return promoForQty(line.product.promotionOptions ?? [], Math.max(line.quantity, 1), line.promoOverride?.code ?? line.product.promotionCode);
 }
 
 /** This line's own promotion program identity (code/name), after any promoOverride. */
 function effectivePromo(line: ImportLine): { code?: string; name?: string } {
-  if (line.promoOverride) return { code: line.promoOverride.code ?? undefined, name: line.promoOverride.name ?? undefined };
-  return { code: line.product.promotionCode, name: line.product.promotionTitle };
+  const o = appliedPromo(line);
+  return { code: o?.code ?? undefined, name: o?.name ?? undefined };
 }
 
 /** This line's own buy-give program, after any giveawayOverride — used to
@@ -363,7 +369,7 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
 
   const programLabelOf = (line: ImportLine): string | null =>
     line.promoOverride
-      ? `${line.promoOverride.code ? `${line.promoOverride.code} · ` : ""}${line.promoOverride.name || t("product.promotion")} (-${line.promoOverride.pct}%)`
+      ? `${line.promoOverride.code ? `${line.promoOverride.code} · ` : ""}${line.promoOverride.name || t("product.promotion")} (-${line.promoOverride.pct}%${promoMinLabel(line.promoOverride)})`
       : line.giveawayOverride
       ? `🎁 ${line.giveawayOverride.code ? `${line.giveawayOverride.code} · ` : ""}${line.giveawayOverride.name || t("product.promotion")}`
       : null;
@@ -424,6 +430,7 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
       promoDiscPct: promoPct,
       promotionCode: promo.code,
       promotionName: promo.name,
+      ...cartPromoFields(product.promotionOptions ?? [], line.promoOverride?.code ?? product.promotionCode),
       giveawayCode: giveaway.code,
       giveawayName: giveaway.name ?? undefined,
       brandCode: product.brandCode,

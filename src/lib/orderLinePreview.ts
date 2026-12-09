@@ -1,4 +1,4 @@
-import type { ProductWithPricing } from "@/types/product";
+import { promoForQty, type ProductWithPricing } from "@/types/product";
 
 /**
  * Browser-side PREVIEW of one order line: the same formulas as the server's
@@ -10,7 +10,7 @@ import type { ProductWithPricing } from "@/types/product";
 export const giveawayKeyOf = (o: { code: string | null; giveItemCode: string }) => `${o.code ?? ""}::${o.giveItemCode}`;
 
 export function previewLine(p: ProductWithPricing, qty: number, promotionCode: string | null, giveawayKey: string | null) {
-  const promo = p.promotionOptions.find((o) => o.code === promotionCode) ?? p.promotionOptions[0];
+  const promo = promoForQty(p.promotionOptions, qty, promotionCode);
   const promoPct = promo ? Number(promo.pct) : 0;
   const unit = Math.max(0, p.basePrice * (1 - (p.contractDiscPct + promoPct) / 100));
   const giveaway = giveawayKey === "none" ? undefined : p.giveawayOptions.find((o) => giveawayKeyOf(o) === giveawayKey) ?? p.giveawayOptions[0];
