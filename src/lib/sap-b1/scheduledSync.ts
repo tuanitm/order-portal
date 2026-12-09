@@ -13,6 +13,7 @@ import { syncPromotionDiscountsFromHana } from "@/lib/hana/sync";
 import { syncCustomerGroupsFromHana } from "@/lib/customerGroups";
 import { syncItemGroupsFromHana } from "@/lib/itemCategories";
 import { syncOneOrderStatusFromSap } from "@/lib/orderStatusSync";
+import { importSapSalesOrders, sapOrderSourceReady } from "@/lib/sapOrderImport";
 
 /**
  * The SAP sync, split into groups that each run on their own interval
@@ -74,12 +75,14 @@ export const SYNC_GROUPS: { key: SyncGroupKey; label: string; defaultHours: numb
       async () => {
         // Sync status back from SAP for every order that has been pushed
         // (sap_doc_entry set) but isn't already in a local terminal state
-        // (completed/cancelled/rejected are final on the portal side).
+        // (completed/cancelled/rejected are final on the portal side). Orders copied from SAP
+        // (source 'sap') are kept current by the SAP Sales Order copy itself (lib/sapOrderImport).
         const pending = await query<{ id: number }[]>(
           `SELECT id FROM orders
            WHERE company_id = ?
              AND sap_doc_entry IS NOT NULL
              AND status NOT IN ('completed', 'cancelled', 'rejected')
+             ${(await sapOrderSourceReady()) ? "AND source = 'portal'" : ""}
            ORDER BY id`,
           [getCompanyId()]
         );
@@ -93,7 +96,9 @@ export const SYNC_GROUPS: { key: SyncGroupKey; label: string; defaultHours: numb
             errors++;
           }
         }
-        return { checked: pending.length, updated, errors };
+        // Sales Orders entered in SAP: new ones copied in, changed ones refreshed.
+        const fromSap = await importSapSalesOrders().catch(() => ({ imported: 0, updated: 0 }));
+        return { checked: pending.length, updated, errors, sapCopied: fromSap.imported, sapRefreshed: fromSap.updated };
       },
     ]],
   },

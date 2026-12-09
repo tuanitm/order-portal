@@ -5,6 +5,7 @@ import { staffFilterKind } from "@/lib/orderStaffFilter";
 import { getCompanyId } from "@/lib/config";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { getOrderAllowedCustomerGroupCodes, orderGroupScopeClause, getAllowedBrandCodes } from "@/lib/adminScope";
+import { importSapSalesOrders, sapOrderSourceReady } from "@/lib/sapOrderImport";
 
 /**
  * GET /api/admin/orders — list orders, optional status filter.
@@ -26,6 +27,10 @@ export async function GET(request: NextRequest) {
   const page  = Math.max(1, parseInt(searchParams.get("page")  || "1",  10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "50", 10) || 50));
   const offset = (page - 1) * limit;
+
+  // Sales Orders entered in the SAP client since the last run (at most once a minute from here).
+  await importSapSalesOrders({ minGapMs: 60 * 1000, limit: 50 }).catch((e) => console.warn("[Orders] SAP Sales Order sync failed:", e));
+  const withSource = await sapOrderSourceReady();
 
   const companyId = getCompanyId();
   const whereClauses: string[] = ["o.company_id = ?"];
@@ -116,7 +121,7 @@ export async function GET(request: NextRequest) {
 
   const orders = await query(
     `SELECT o.id, o.order_number, o.customer_name, o.subtotal, o.discount_total, o.grand_total,
-            o.status, o.sap_doc_entry, o.sap_doc_num, o.sap_so_number, o.created_at, o.ar_status, o.sap_outdated_at,
+            o.status, o.sap_doc_entry, o.sap_doc_num, o.sap_so_number, o.created_at, o.ar_status, o.sap_outdated_at,${withSource ? " o.source," : ""}
             u.email AS customer_email, COALESCE(o.sap_card_code, u.sap_card_code) AS sap_card_code,
             c.card_name AS sap_card_name,
             (SELECT GROUP_CONCAT(DISTINCT COALESCE(cc2.ocr_name, i2.brand_code) ORDER BY 1 SEPARATOR ', ')

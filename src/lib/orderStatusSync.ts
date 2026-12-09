@@ -2,6 +2,7 @@ import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { getSapClient } from "@/lib/sap-b1/client";
 import { recordOrderStatus, notifyCustomerOfStatusChange } from "@/lib/orderHistory";
+import { refreshSapOrder } from "@/lib/sapOrderImport";
 
 /**
  * Map SAP Sales Order DocStatus + Cancelled flag to the portal's orders.status ENUM.
@@ -60,6 +61,12 @@ export async function syncOneOrderStatusFromSap(orderId: number): Promise<{
   if (!order) throw new Error(`Order ${orderId} not found`);
   if (!order.sap_doc_entry) {
     return { sapSoNumber: null, sapStatus: null, portalStatus: order.status, changed: false };
+  }
+  // A Sales Order copied from SAP (orders.source = 'sap') is re-copied whole — header, lines,
+  // status incl. "delivered" for a (partly) delivered one — see src/lib/sapOrderImport.ts.
+  const copied = await refreshSapOrder(orderId).catch(() => null);
+  if (copied) {
+    return { sapSoNumber: order.sap_so_number, sapStatus: null, portalStatus: copied.status, changed: copied.changed };
   }
 
   const sap = getSapClient();

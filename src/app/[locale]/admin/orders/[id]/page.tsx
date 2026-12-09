@@ -27,6 +27,8 @@ const EDIT_LOCKED_STATUSES = ["cancelled", "completed", "rejected", "delivered"]
 const FULL_EDIT_STATUSES = ["draft", "submitted", "processing", "sap_draft_created", "approved"];
 
 interface OrderDetail {
+  /** 'sap' = entered in the SAP client and copied in (lib/sapOrderImport). */
+  source?: "portal" | "sap";
   id: number; order_number: string; customer_name: string | null; customer_email: string | null;
   delivery_address: string | null; contact_phone: string | null; contact_email?: string | null; subtotal: string; discount_total: string;
   grand_total: string; remark: string | null; status: string; sap_doc_entry: number | null;
@@ -686,6 +688,7 @@ export default function AdminOrderDetailPage() {
             <div>
               <h1 style={styles.title}>
                 {order.order_number}
+                {order.source === "sap" && <span title="Entered in the SAP client — copied from SAP" style={{ marginLeft: 6, fontSize: "0.7rem", fontWeight: 700, color: "#1D4ED8", background: "#DBEAFE", borderRadius: 4, padding: "1px 5px", fontFamily: "inherit", verticalAlign: "middle" }}>SAP</span>}
                 {(order.sap_card_name || order.customer_name) && (
                   <span style={{
                     fontSize: "0.9rem", fontWeight: 400,

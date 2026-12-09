@@ -28,6 +28,8 @@ interface Order {
   is_new?: boolean;
   /** Edited in the portal, not yet sent with Update SAP. */
   sap_outdated_at?: string | null;
+  /** 'sap' = entered in the SAP client and copied in (lib/sapOrderImport). */
+  source?: "portal" | "sap";
 }
 
 
@@ -214,7 +216,7 @@ export default function AdminOrdersPage() {
                 <a key={o.id} href={`${staffBase}/orders/${o.id}`} className="m-card">
                   <div className="m-card__row">
                     <span className="m-card__title" style={{ fontFamily: "monospace", ...strike }}>
-                      {o.order_number}{o.is_new && <NewBadge title="SO Approval update — open the order to see it" />}
+                      {o.order_number}{o.source === "sap" && <span title="Entered in the SAP client — copied from SAP" style={{ marginLeft: 6, fontSize: "0.65rem", fontWeight: 700, color: "#1D4ED8", background: "#DBEAFE", borderRadius: 4, padding: "1px 5px", fontFamily: "inherit", verticalAlign: "middle" }}>SAP</span>}{o.is_new && <NewBadge title="SO Approval update — open the order to see it" />}
                     </span>
                     <Badge {...orderStatusDisplay(o.status, o.ar_status)} />
                   </div>
@@ -268,7 +270,7 @@ export default function AdminOrdersPage() {
                       <td style={{
                         ...styles.td, fontFamily: "monospace", fontWeight: 600,
                         ...strike,
-                      }}>{o.order_number}{o.is_new && <NewBadge title="SO Approval update — open the order to see it" />}{o.sap_outdated_at && <span title="Edited in the portal — not yet in SAP (Update SAP on the order page)" style={{ marginLeft: 6, fontSize: "0.65rem", fontWeight: 700, color: "#B45309", background: "#FEF3C7", borderRadius: 4, padding: "1px 5px" }}>✎ not in SAP</span>}</td>
+                      }}>{o.order_number}{o.source === "sap" && <span title="Entered in the SAP client — copied from SAP" style={{ marginLeft: 6, fontSize: "0.65rem", fontWeight: 700, color: "#1D4ED8", background: "#DBEAFE", borderRadius: 4, padding: "1px 5px", fontFamily: "inherit", verticalAlign: "middle" }}>SAP</span>}{o.is_new && <NewBadge title="SO Approval update — open the order to see it" />}{o.sap_outdated_at && <span title="Edited in the portal — not yet in SAP (Update SAP on the order page)" style={{ marginLeft: 6, fontSize: "0.65rem", fontWeight: 700, color: "#B45309", background: "#FEF3C7", borderRadius: 4, padding: "1px 5px" }}>✎ not in SAP</span>}</td>
                       <td style={{ ...styles.td, ...strike }}>{o.sap_card_code || "—"}</td>
                       <td style={{ ...styles.td, ...strike }}>{o.sap_card_name || o.customer_name || o.customer_email || "—"}</td>
                       <td style={{ ...styles.td, ...strike }}>{formatPrice(o.grand_total)}</td>

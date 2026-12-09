@@ -120,6 +120,9 @@ export async function register() {
       // Return Requests entered in SAP → Return Request list, same date; every 5 minutes.
       const { importSapReturnRequests } = await import("@/lib/returnRequest/sapImport");
       await importSapReturnRequests({ minGapMs: 5 * 60 * 1000 }).catch((e) => console.error("[Scheduler] SAP Return Request sync failed:", e));
+      // Sales Orders entered in SAP → Orders list (orders.source = 'sap'), same date; every 2 minutes.
+      const { importSapSalesOrders } = await import("@/lib/sapOrderImport");
+      await importSapSalesOrders({ minGapMs: 2 * 60 * 1000 }).catch((e) => console.error("[Scheduler] SAP Sales Order sync failed:", e));
       // Every 5 minutes: each Accountant's "to approve" on the bell = their live Pending queue.
       if (Date.now() - lastToDoSyncAll >= 5 * 60 * 1000) {
         lastToDoSyncAll = Date.now();
