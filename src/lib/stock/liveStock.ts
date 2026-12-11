@@ -1,6 +1,6 @@
 import { getPool, query, queryOne } from "@/lib/db/connection";
 import { getCompanyId, loadConfig } from "@/lib/config";
-import { queryHanaInventoryByWarehouse, configWarehouseCodes } from "@/lib/hana/inventoryQuery";
+import { queryHanaInventoryByWarehouse, configWarehouseCodes, queryHanaBatchStock } from "@/lib/hana/inventoryQuery";
 import { getSapClient } from "@/lib/sap-b1/client";
 import { computeBatchShelfLifePct } from "@/lib/sap-b1/sync";
 import { replaceBatchStock } from "@/lib/stock/batchStock";
@@ -222,8 +222,12 @@ export async function refreshLiveShelfLife(): Promise<void> {
   const s = state();
   const started = Date.now();
   const masterdata = loadConfig().masterdata;
-  // Its own saved SQLQuery, so it never overwrites the scheduled sync's.
-  const batches = await getSapClient().getBatchStock(masterdata.itemGroup, masterdata.wareHouse, "BatchStockLive");
+  // Straight from HANA (one round trip); the Service Layer SQLQuery (its own, so it never overwrites the
+  // scheduled sync's) only if HANA refuses.
+  const batches = await queryHanaBatchStock(configWarehouseCodes()).catch((e) => {
+    console.warn("[Live stock] HANA batch read failed, using the Service Layer:", e instanceof Error ? e.message : e);
+    return getSapClient().getBatchStock(masterdata.itemGroup, masterdata.wareHouse, "BatchStockLive");
+  });
   const map = new Map<string, number>();
   for (const b of batches) {
     const pct = computeBatchShelfLifePct(b.mnf_date, b.exp_date);

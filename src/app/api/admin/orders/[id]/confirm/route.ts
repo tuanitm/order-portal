@@ -19,7 +19,8 @@ import { getAdminWarehouseCodes } from "@/lib/adminWarehouses";
 import { audited, logAuditEvent } from "@/lib/auditLog";
 import { recalculateOrderTotals } from "@/lib/orderTotals";
 import { notifyApprovalNeeded, notifySafely } from "@/lib/staffNotifications";
-import { canEditOrders, canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, committedBySalesOrder, type SapOrderTarget } from "@/lib/orderSapUpdate";
+import { canEditOrders, canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, committedBySalesOrder, type SapOrderTarget, sapSourcedEditLock } from "@/lib/orderSapUpdate";
+import { sapOrderSourceReady } from "@/lib/sapOrderImport";
 import { forgetApprovalChecks } from "@/lib/soApproval/service";
 import { getAllowBackDate, getOrderDocDate } from "@/lib/backDate";
 import { getOrderInvRemark } from "@/lib/orderInvRemark";
@@ -317,6 +318,11 @@ async function POSTHandler(
       return NextResponse.json({ error: "This order is AR Approved — it can't be updated in SAP" }, { status: 409 });
     }
     try {
+      const src = (await sapOrderSourceReady())
+        ? (await queryOne<{ source: string }>(`SELECT source FROM orders WHERE company_id = ? AND id = ?`, [companyId, orderId]))?.source ?? null
+        : null;
+      const sapLock = await sapSourcedEditLock({ source: src, sap_doc_entry: order.sap_doc_entry });
+      if (sapLock) return NextResponse.json({ error: sapLock }, { status: 409 });
       target = await resolveSapOrderTarget(order);
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 409 });

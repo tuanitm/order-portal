@@ -29,6 +29,8 @@ const FULL_EDIT_STATUSES = ["draft", "submitted", "processing", "sap_draft_creat
 interface OrderDetail {
   /** 'sap' = entered in the SAP client and copied in (lib/sapOrderImport). */
   source?: "portal" | "sap";
+  /** Set for a SAP-entered SO that went to SAP's Approval Status Report — edit it in SAP only. */
+  sap_edit_lock?: string | null;
   id: number; order_number: string; customer_name: string | null; customer_email: string | null;
   delivery_address: string | null; contact_phone: string | null; contact_email?: string | null; subtotal: string; discount_total: string;
   grand_total: string; remark: string | null; status: string; sap_doc_entry: number | null;
@@ -653,18 +655,23 @@ export default function AdminOrderDetailPage() {
         />
       )}
       {canFullEdit && (
-        <button type="button" onClick={openFullEdit} disabled={isSaving} style={btn("secondary", isSaving)}
+        <button type="button" onClick={() => (order.sap_edit_lock ? alert(order.sap_edit_lock) : openFullEdit())} disabled={isSaving} style={btn("secondary", isSaving)}
           title="Change the header and the lines: add, remove or change SKUs, quantities and programs — re-priced with today's setup">
           ✎ Edit order
         </button>
       )}
       {canEdit && (
-        <button type="button" onClick={() => setEditOpen(true)} disabled={isSaving} style={btn("secondary", isSaving)}
+        <button type="button" onClick={() => (order.sap_edit_lock ? alert(order.sap_edit_lock) : setEditOpen(true))} disabled={isSaving} style={btn("secondary", isSaving)}
           title="In SAP already: change warehouse, addresses, supervisor, phone, remark and quantities, then Update SAP">
           ✎ Edit order
         </button>
       )}
-      {canUpdateSap && isPushedToSap && (
+      {canUpdateSap && isPushedToSap && order.sap_edit_lock && (
+        <button type="button" onClick={() => alert(order.sap_edit_lock)} style={btn("secondary", false)} title={order.sap_edit_lock}>
+          ⟳ Update SAP
+        </button>
+      )}
+      {canUpdateSap && isPushedToSap && !order.sap_edit_lock && (
         <SyncButton
           url={`/api/admin/orders/${params.id}/confirm?mode=update&warehouseCode=${encodeURIComponent(order.warehouse_code || selectedWarehouse)}`}
           label={order.sap_outdated_at ? "⟳ Update SAP (changes pending)" : "⟳ Update SAP"}

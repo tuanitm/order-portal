@@ -10,6 +10,7 @@ import { getVatRates } from "@/lib/vatRates";
 import { getOrderReasons } from "@/lib/orderReasons";
 import { audited } from "@/lib/auditLog";
 import { checkSapTotalSafely, sapTotalMismatchMessage } from "@/lib/orderSapTotal";
+import { sapSourcedEditLock } from "@/lib/orderSapUpdate";
 
 // 'cancelled' is deliberately excluded — cancelling can mean deleting the
 // order's SAP Draft Sales Order too, so it only ever goes through the
@@ -46,6 +47,8 @@ export async function GET(
     [companyId, orderId]
   );
   if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
+  // A Sales Order entered in SAP that went to SAP's Approval Status Report: edit it in SAP only.
+  const sapEditLock = await sapSourcedEditLock(order as { source?: string | null; sap_doc_entry: number | null }).catch(() => null);
 
   // Brand is looked up live from the item's CURRENT brand_code (not
   // snapshotted at order time, unlike item_name) — joined to cost_centers
@@ -79,7 +82,7 @@ export async function GET(
 
   // Opened → this order's NEW marker / inbox notifications (approved / rejected …) are read.
   if (guard.session.adminId) await markNotificationsRead(guard.session.adminId, { orderId }).catch(() => undefined);
-  return NextResponse.json({ order, lines, sapTotal });
+  return NextResponse.json({ order: { ...(order as object), sap_edit_lock: sapEditLock }, lines, sapTotal });
 }
 
 /** PATCH /api/admin/orders/[id] — update status. Body: { status: string } */

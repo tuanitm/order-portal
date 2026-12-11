@@ -1,10 +1,11 @@
 import { readFileSync } from "fs";
+import { createHash } from "crypto";
 import { join } from "path";
 import { withTableLocks } from "@/lib/db/tableLock";
 import { swapInFreshTable } from "@/lib/db/idReset";
 import { getCompanyId } from "@/lib/config";
 import { queryHana, getHanaSchema } from "@/lib/hana/client";
-import { query } from "@/lib/db/connection";
+import { query, getPool } from "@/lib/db/connection";
 
 /** One row as returned by promotion_program.sql's final SELECT. */
 interface PromotionRow {
@@ -71,7 +72,7 @@ async function hasColumn(schema: string, table: string, column: string): Promise
  * returning the unmodified (still-broken) SQL text.
  */
 function stripBranch(sqlText: string, marker: string): string {
-  // \r?\n (not a bare \n) around the markers — promotion_program.sql has CRLF line endings.
+  // \r?\n around the markers — promotion_program.sql may have CRLF or LF line endings.
   const pattern = new RegExp(`\\r?\\n\\s*-- @@${marker}_START[\\s\\S]*?-- @@${marker}_END\\r?\\n`, "m");
   if (!pattern.test(sqlText)) {
     throw new Error(`[HANA] promotion_program.sql: could not find markers for ${marker} — has the file changed?`);
@@ -111,16 +112,23 @@ function stripBranch(sqlText: string, marker: string): string {
  */
 /** Has promotion_discount.sel_type (scripts/migrate_promotion_sel_type.mjs)? Checked once per process. */
 let selTypeReady: Promise<boolean> | null = null;
+let selTypeCheckedAt = 0;
 export function promotionSelTypeReady(): Promise<boolean> {
-  selTypeReady ??= query<{ n: number }[]>(
-    `SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'promotion_discount' AND column_name = 'sel_type'`
-  ).then((r) => Number(r[0]?.n) > 0).catch(() => false);
+  if (!selTypeReady) {
+    selTypeCheckedAt = Date.now();
+    // LIMIT 0 probe — instant, unlike an information_schema lookup.
+    selTypeReady = query(`SELECT sel_type FROM promotion_discount LIMIT 0`).then(() => true).catch(() => false);
+  }
   const p = selTypeReady;
-  p.then((ok) => { if (!ok) selTypeReady = null; }); // re-check after the migration runs
+  // Not there yet → check again a minute later (after the migration runs); there → for good.
+  p.then((ok) => { if (!ok && Date.now() - selTypeCheckedAt > 60_000) selTypeReady = null; });
   return p;
 }
 
-export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: number; rowsSkipped: number }> {
+const groupColumnCache = new Map<string, { at: number; v: [boolean, boolean] }>();
+
+/** promotion_program.sql with the schema filled in and any branch this company can't run removed. */
+async function buildPromotionSql(): Promise<string> {
   const schema = getHanaSchema();
   const sqlPath = join(/*turbopackIgnore: true*/ process.cwd(), "promotion_program.sql");
   let sqlText = readFileSync(sqlPath, "utf-8").replace(
@@ -133,10 +141,12 @@ export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: nu
   // comment): drop that group-level branch from the CTE entirely rather
   // than let the whole sync fail to even compile. Single-BP/single-item
   // promotions (the other branch of each CTE) are unaffected either way.
-  const [hasBpGroupDocEntry, hasItemGroupDocEntry] = await Promise.all([
-    hasColumn(schema, "@PM_GRP_BP", "DocEntry"),
-    hasColumn(schema, "@PM_GRP_ITEM", "DocEntry"),
-  ]);
+  // The add-on's table layout doesn't change between syncs — checked once per schema per 30 min.
+  const cached = groupColumnCache.get(schema);
+  const [hasBpGroupDocEntry, hasItemGroupDocEntry] = cached && Date.now() - cached.at < 30 * 60_000
+    ? cached.v
+    : await Promise.all([hasColumn(schema, "@PM_GRP_BP", "DocEntry"), hasColumn(schema, "@PM_GRP_ITEM", "DocEntry")]);
+  groupColumnCache.set(schema, { at: cached && Date.now() - cached.at < 30 * 60_000 ? cached.at : Date.now(), v: [hasBpGroupDocEntry, hasItemGroupDocEntry] });
   if (!hasBpGroupDocEntry) {
     console.warn(`[HANA] "${schema}"."@PM_GRP_BP" has no DocEntry column — skipping BP-group-level promotions for this sync`);
     sqlText = stripBranch(sqlText, "BP_GROUP_BRANCH");
@@ -145,15 +155,25 @@ export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: nu
     console.warn(`[HANA] "${schema}"."@PM_GRP_ITEM" has no DocEntry column — skipping item-group-level promotions for this sync`);
     sqlText = stripBranch(sqlText, "ITEM_GROUP_BRANCH");
   }
+  return sqlText;
+}
 
-  const rows = await queryHana<PromotionRow>(sqlText);
-  // promotion_discount.sel_type (Item type) — after scripts/migrate_promotion_sel_type.mjs.
-  const withSelType = await promotionSelTypeReady();
+/** promotion_discount columns written by both syncs (priority at PRIORITY_COL). */
+function promotionColumns(withSelType: boolean): string {
+  return `company_id, doc_entry, promotion_code, promotion_name, create_date, update_date, begin_date, end_date,
+           after_cus_disc, after_price_disc,
+           bp_grp_code, bp_grp_name, bp_type, bp_code, bp_name,
+           selling_grp_code, selling_grp_name, it_type, selling_item_code, selling_item_name,
+           disc_pct, selling_qty, giving_item_code, giving_item_name, giving_qty, priority, last_synced${withSelType ? ", sel_type" : ""}`;
+}
+const PRIORITY_COL = 25; // position of `priority` in promotionColumns() / each values row
+const LAST_SYNCED_COL = 26;
 
+/** HANA rows → promotion_discount value rows (rows without an item / discount / gift dropped). */
+function promotionValues(rows: PromotionRow[], withSelType: boolean, now: Date): { values: unknown[][]; rowsSkipped: number } {
   const values: unknown[][] = [];
   let rowsSkipped = 0;
-  const now = new Date();
-
+  const companyId = getCompanyId(); // once — it reads the config, far too slow per row (75k rows ≈ 2 s)
   for (const r of rows) {
     if (!r.selling_item_code) {
       rowsSkipped++;
@@ -163,9 +183,8 @@ export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: nu
       rowsSkipped++;
       continue;
     }
-
     values.push([
-      getCompanyId(),
+      companyId,
       r.doc_entry,
       r.promotion_code,
       r.promotion_name,
@@ -190,34 +209,42 @@ export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: nu
       r.giving_item_code,
       r.giving_item_name,
       r.giving_qty,
-      null, // priority — filled in under the table lock below
+      null, // priority — filled in under the table lock
       now,
       ...(withSelType ? [r.sel_type ?? null] : []),
     ]);
   }
+  return { values, rowsSkipped };
+}
+
+/** Portal-set program priority (Admin → Promotion Program) isn't in SAP — read it to carry over. Call under the table lock. */
+async function programPriorities(conn: { query: (sql: string, params?: unknown[]) => Promise<unknown> }): Promise<Map<string, number>> {
+  const [pr] = (await conn.query(
+    `SELECT promotion_code, MIN(priority) AS priority FROM promotion_discount
+      WHERE company_id = ? AND priority IS NOT NULL AND promotion_code IS NOT NULL GROUP BY promotion_code`,
+    [getCompanyId()]
+  )) as [{ promotion_code: string; priority: number }[]];
+  return new Map(pr.map((r) => [r.promotion_code, Number(r.priority)]));
+}
+
+export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: number; rowsSkipped: number }> {
+  const sqlText = await buildPromotionSql();
+  const rows = await queryHana<PromotionRow>(sqlText);
+  // promotion_discount.sel_type (Item type) — after scripts/migrate_promotion_sel_type.mjs.
+  const withSelType = await promotionSelTypeReady();
+  const { values, rowsSkipped } = promotionValues(rows, withSelType, new Date());
 
   // Loaded into a fresh copy of the table and swapped in atomically, instead
   // of DELETE + INSERT in place: every sync replaces ~720k rows, and in-place
   // inserts burned that many ids each time (12M+ after a few weeks, on an
   // INT column). A fresh table numbers from 1 again on every sync. Other
   // companies sharing this database keep their rows (copied across as-is).
-  const columns = `company_id, doc_entry, promotion_code, promotion_name, create_date, update_date, begin_date, end_date,
-           after_cus_disc, after_price_disc,
-           bp_grp_code, bp_grp_name, bp_type, bp_code, bp_name,
-           selling_grp_code, selling_grp_name, it_type, selling_item_code, selling_item_name,
-           disc_pct, selling_qty, giving_item_code, giving_item_name, giving_qty, priority, last_synced${withSelType ? ", sel_type" : ""}`;
-  const PRIORITY_COL = 25; // position of `priority` in `columns` / each values row
+  const columns = promotionColumns(withSelType);
   await withTableLocks(["promotion_discount"], () =>
     swapInFreshTable("promotion_discount", async (conn, fresh) => {
-      // Portal-set program priority (Admin → Promotion Program) isn't in SAP:
-      // carry each program's value over to its fresh rows. Read under the
+      // Carry each program's portal-set priority over to its fresh rows. Read under the
       // lock, which the priority edit takes too, so no edit is lost.
-      const [pr] = await conn.query(
-        `SELECT promotion_code, MIN(priority) AS priority FROM promotion_discount
-          WHERE company_id = ? AND priority IS NOT NULL AND promotion_code IS NOT NULL GROUP BY promotion_code`,
-        [getCompanyId()]
-      );
-      const priorityByProgram = new Map((pr as { promotion_code: string; priority: number }[]).map((r) => [r.promotion_code, Number(r.priority)]));
+      const priorityByProgram = await programPriorities(conn);
       if (priorityByProgram.size) {
         for (const v of values) v[PRIORITY_COL] = priorityByProgram.get(String(v[2])) ?? null; // v[2] = promotion_code
       }
@@ -231,4 +258,131 @@ export async function syncPromotionDiscountsFromHana(): Promise<{ rowsSynced: nu
     })
   );
   return { rowsSynced: values.length, rowsSkipped };
+}
+
+const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
+
+const KEY_SEP = String.fromCharCode(31);
+const DATE_COLS = [4, 5, 6, 7];
+const DECIMAL_COLS = [20, 21, 24]; // disc_pct, selling_qty, giving_qty
+
+/**
+ * One promotion_discount row as a comparable key — everything SAP decides (not id / priority /
+ * last_synced), MD5 of the values joined by U+001F. promotionKeySql builds the very same string in
+ * MySQL, so the local slice comes back as (id, hash) instead of whole rows.
+ */
+function promotionRowKey(v: unknown[], withSelType: boolean): string {
+  const norm = (x: unknown, i: number): string => {
+    if (x === null || x === undefined || x === "") return "";
+    if (x instanceof Date) return x.toISOString().slice(0, 10);
+    if (DECIMAL_COLS.includes(i)) {
+      // DECIMAL(…,2) locally, which rounds half away from zero (28.775 → 28.78; JS toFixed gives 28.77).
+      const n = Number(x);
+      return ((Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-7)) / 100).toFixed(2);
+    }
+    if (DATE_COLS.includes(i)) return String(x).slice(0, 10);
+    return String(x);
+  };
+  const parts = v.map(norm).filter((_, i) => i !== PRIORITY_COL && i !== LAST_SYNCED_COL && (withSelType || i <= LAST_SYNCED_COL));
+  return createHash("md5").update(parts.join(KEY_SEP), "utf8").digest("hex");
+}
+
+/** SQL for the same MD5 as promotionRowKey, over promotion_discount's own columns. */
+function promotionKeySql(withSelType: boolean): string {
+  const cols = promotionColumns(withSelType).split(",").map((c) => c.trim());
+  const parts = cols
+    .map((c, i) => ({ c, i }))
+    .filter(({ i }) => i !== PRIORITY_COL && i !== LAST_SYNCED_COL)
+    .map(({ c, i }) => DATE_COLS.includes(i) ? `IFNULL(DATE_FORMAT(${c}, '%Y-%m-%d'), '')` : `IFNULL(CAST(${c} AS CHAR), '')`);
+  return `MD5(CONCAT_WS(CHAR(31 USING utf8mb4), ${parts.join(", ")}))`;
+}
+
+/**
+ * Promotion programs for ONE user's data permission only (the ⟳ in Create
+ * sales order): the same promotion_program.sql, limited in HANA to these
+ * customers (plus programs for every customer — bp_code NULL) and these
+ * selling items. The local rows of that same slice are compared with SAP's and
+ * only the differences written (rows gone → deleted, new / changed →
+ * inserted), so a sync that finds nothing new writes nothing and the rest of
+ * the table — other users' customers and items — is untouched. The scheduled
+ * full sync stays the authority for everything.
+ */
+export async function syncPromotionDiscountsScoped(scope: { bpCodes: string[]; itemCodes: string[] }): Promise<{
+  rows: number; inserted: number; deleted: number; ms: number; hanaMs: number;
+}> {
+  const started = Date.now();
+  const bpCodes = [...new Set(scope.bpCodes.filter(Boolean))];
+  const itemCodes = [...new Set(scope.itemCodes.filter(Boolean))];
+  if (!bpCodes.length || !itemCodes.length) return { rows: 0, inserted: 0, deleted: 0, ms: 0, hanaMs: 0 };
+
+  const base = await buildPromotionSql();
+  if (!base.includes("-- @@SCOPE_FILTER")) throw new Error("[HANA] promotion_program.sql: the @@SCOPE_FILTER marker is missing — has the file changed?");
+  const sqlText = base.replace(
+    "-- @@SCOPE_FILTER",
+    `AND (BP."BPCode" IS NULL OR BP."BPCode" IN (${bpCodes.map(lit).join(",")}))\nAND IT."SellingItemCode" IN (${itemCodes.map(lit).join(",")})`
+  );
+  const rows = await queryHana<PromotionRow>(sqlText);
+  const hanaMs = Date.now() - started;
+  const withSelType = await promotionSelTypeReady();
+  const { values } = promotionValues(rows, withSelType, new Date());
+  const columns = promotionColumns(withSelType);
+
+  let inserted = 0, deleted = 0;
+  await withTableLocks(["promotion_discount"], async () => {
+    const conn = await getPool().getConnection();
+    try {
+      // The same slice, locally — in two steps: the slice's ids from the covering index
+      // (company_id, selling_item_code, bp_code) only, then just those rows by primary key.
+      // Reading full rows by item or by customer alone pulls in every other customer's / item's rows.
+      const have = new Map<string, number[]>(); // key → ids
+      const bpSet = new Set(bpCodes);
+      const ids: number[] = [];
+      for (let i = 0; i < itemCodes.length; i += 500) {
+        const [rs] = await conn.query(
+          `SELECT id, bp_code FROM promotion_discount FORCE INDEX (idx_company_item_bp) WHERE company_id = ? AND selling_item_code IN (?)`,
+          [getCompanyId(), itemCodes.slice(i, i + 500)]
+        );
+        for (const r of rs as { id: number; bp_code: string | null }[]) if (r.bp_code === null || bpSet.has(r.bp_code)) ids.push(Number(r.id));
+      }
+      const keySql = promotionKeySql(withSelType);
+      for (let i = 0; i < ids.length; i += 10000) {
+        const [rs] = await conn.query(`SELECT id, ${keySql} AS k FROM promotion_discount WHERE id IN (?)`, [ids.slice(i, i + 10000)]);
+        for (const r of rs as { id: number; k: string }[]) {
+          const list = have.get(r.k) ?? [];
+          list.push(Number(r.id));
+          have.set(r.k, list);
+        }
+      }
+      const toInsert: unknown[][] = [];
+      for (const v of values) {
+        const key = promotionRowKey(v, withSelType);
+        const ids = have.get(key);
+        if (ids?.length) ids.pop(); // unchanged — keep the local row
+        else toInsert.push(v);
+      }
+      const toDelete = [...have.values()].flat();
+      if (!toInsert.length && !toDelete.length) return;
+
+      await conn.beginTransaction();
+      if (toInsert.length) {
+        const priorityByProgram = await programPriorities(conn);
+        for (const v of toInsert) v[PRIORITY_COL] = priorityByProgram.get(String(v[2])) ?? null;
+      }
+      for (let i = 0; i < toDelete.length; i += CHUNK_SIZE) {
+        await conn.query(`DELETE FROM promotion_discount WHERE id IN (?)`, [toDelete.slice(i, i + CHUNK_SIZE)]);
+      }
+      for (let i = 0; i < toInsert.length; i += CHUNK_SIZE) {
+        await conn.query(`INSERT INTO promotion_discount (${columns}) VALUES ?`, [toInsert.slice(i, i + CHUNK_SIZE)]);
+      }
+      await conn.commit();
+      inserted = toInsert.length;
+      deleted = toDelete.length;
+    } catch (e) {
+      await conn.rollback().catch(() => undefined);
+      throw e;
+    } finally {
+      conn.release();
+    }
+  }, { waitSeconds: 15 }); // a user is waiting — don't queue behind a full sync for minutes
+  return { rows: values.length, inserted, deleted, ms: Date.now() - started, hanaMs };
 }

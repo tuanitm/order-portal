@@ -125,3 +125,31 @@ export async function queryHanaInventoryByWarehouse(
 
   return queryHana<HanaInventoryRow>(sql);
 }
+
+/**
+ * Per-batch on-hand qty with manufacture / expiry dates straight from HANA
+ * (OBTQ / OBTN) — the same rows as SapB1Client.getBatchStock's Service Layer
+ * SQLQuery (dates as YYYYMMDD), but in one round trip: the Service Layer pages
+ * SQLQuery results ~20 rows at a time (6 warehouses ≈ 21 s vs 0.3 s here).
+ * Scoped to config.json's masterdata.itemGroup unless `itemCodes` is given.
+ */
+export async function queryHanaBatchStock(
+  warehouseCodes: string[],
+  options: { itemCodes?: string[] } = {}
+): Promise<{ item_code: string; warehouse_code: string; qty: number; mnf_date: string | null; exp_date: string | null }[]> {
+  if (warehouseCodes.length === 0 || options.itemCodes?.length === 0) return [];
+  const schema = getHanaSchema();
+  const itemGroupFilter = loadConfig().masterdata.itemGroup;
+  const rows = await queryHana<{ item_code: string; warehouse_code: string; qty: number | string; mnf_date: string | null; exp_date: string | null }>(`
+    SELECT Q."ItemCode" AS "item_code", Q."WhsCode" AS "warehouse_code", Q."Quantity" AS "qty",
+           TO_VARCHAR(B."MnfDate", 'YYYYMMDD') AS "mnf_date", TO_VARCHAR(B."ExpDate", 'YYYYMMDD') AS "exp_date"
+      FROM "${schema}"."OBTQ" Q
+      INNER JOIN "${schema}"."OBTN" B ON B."ItemCode" = Q."ItemCode" AND B."SysNumber" = Q."SysNumber"
+      INNER JOIN "${schema}"."OITM" I ON I."ItemCode" = Q."ItemCode"
+     WHERE Q."Quantity" > 0 AND Q."WhsCode" IN (${warehouseCodes.map(sqlString).join(",")})
+       AND ${options.itemCodes?.length
+         ? `Q."ItemCode" IN (${options.itemCodes.map(sqlString).join(",")})`
+         : `(I."U_ItemCat01" IN (${itemGroupFilter}) OR I."U_ItemCat02" IN (${itemGroupFilter}))`}
+     ORDER BY Q."ItemCode", Q."WhsCode"`);
+  return rows.map((r) => ({ ...r, qty: Number(r.qty) }));
+}

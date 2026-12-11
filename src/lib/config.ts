@@ -90,7 +90,13 @@ let cachedConfig: AppConfig | null = null;
 let cachedConfigMtime = 0;
 
 /** Load config.json from the project root (reloads if file modified). */
+let cachedConfigCheckedAt = 0;
+
 export function loadConfig(): AppConfig {
+  // config.json edits are picked up within a second: its mtime is checked at most once a second, not
+  // on every call — getCompanyId() runs per row in syncs (a stat per call cost ~2 s per 75k rows).
+  if (cachedConfig && Date.now() - cachedConfigCheckedAt < 1000) return cachedConfig;
+  cachedConfigCheckedAt = Date.now();
   const configPath = join(process.cwd(), "config.json");
   try {
     const mtime = statSync(configPath).mtimeMs;

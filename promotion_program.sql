@@ -421,6 +421,7 @@ LEFT OUTER JOIN "ITEM_EXPANDED" IT
 WHERE
 -- Status / canceled / MT-BB / effective-date rules: see ACTIVE_HEADERS
 H."DocEntry" IN (SELECT "DocEntry" FROM "ACTIVE_HEADERS")
+-- @@SCOPE_FILTER -- one user's BPs / items, filled in by a scoped sync (src/lib/hana/sync.ts)
 -- TEST
 -- AND H."DocEntry" = 35
 

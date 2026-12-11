@@ -27,7 +27,9 @@ import { queryHana, getHanaSchema } from "@/lib/hana/client";
  *   changes: a Sales Order changed in SAP since it was copied (UpdateDate /
  *          UpdateTS / status / delivered lines / approval — sap_version) is
  *          copied again: header, status and — unless the order has portal
- *          edits not yet in SAP (sap_outdated_at) — its lines. The portal's
+ *          edits not yet in SAP (sap_outdated_at) on an SO never sent to SAP's
+ *          approval — its lines (an SO in SAP's approval is edited in SAP only,
+ *          so SAP's copy replaces any unsent portal edit). The portal's
  *          own Update SAP changes the version too, so the copy re-reads what
  *          SAP stored.
  *
@@ -254,7 +256,9 @@ async function applyHeads(heads: Head[], limit: number): Promise<{ imported: num
     try {
       const ex = have.get(docEntry);
       const own = lines.filter((l) => num(l.DocEntry) === docEntry);
-      const keepLines = !!ex?.sap_outdated_at; // portal edits not yet in SAP — don't overwrite them
+      // Portal edits not yet in SAP are kept — unless the SO has gone to SAP's Approval Status Report:
+      // then it is edited in SAP only (sapSourcedEditLock), the edit can never be sent, and SAP's copy wins.
+      const keepLines = !!ex?.sap_outdated_at && !num(h.WddCode);
       await writeOrder(h, own, ex ?? null, keepLines, { staffOf, supervisors, ratios });
       if (ex) updated++; else imported++;
     } catch (e) {
@@ -385,7 +389,7 @@ async function writeOrder(
       oldStatus = (rows as { status: string }[])[0]?.status ?? null;
       const cols = Object.keys(header);
       await conn.execute(
-        `UPDATE orders SET ${cols.map((c) => `${c} = ?`).join(", ")}, created_by_admin_id = COALESCE(?, created_by_admin_id), status = ?${keepLines ? "" : ", subtotal = ?, discount_total = ?, grand_total = ?"} WHERE company_id = ? AND id = ?`,
+        `UPDATE orders SET ${cols.map((c) => `${c} = ?`).join(", ")}, created_by_admin_id = COALESCE(?, created_by_admin_id), status = ?${keepLines ? "" : ", subtotal = ?, discount_total = ?, grand_total = ?, sap_outdated_at = NULL"} WHERE company_id = ? AND id = ?`,
         [...Object.values(header), ctx.staffOf(h), status, ...(keepLines ? [] : [subtotal, subtotal - grand, grand]), companyId, orderId]
       );
       // SAP's own approval request — not when the portal runs this SO's approval (Update SAP matched templates).

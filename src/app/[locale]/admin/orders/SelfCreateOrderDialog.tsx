@@ -645,21 +645,29 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once for the given source order
   }, [initial]);
 
-  const refreshStock = async () => {
-    if (!warehouse || !detail) return;
+  /**
+   * ⟳ Sync SAP — promotion programs + stock from SAP for MY data permission (my customers, items,
+   * warehouses; lib/userSapSync.ts), then re-price the lines with them.
+   */
+  const syncFromSap = async () => {
     setStockRefreshing(true);
     setStockRefreshNote("");
     try {
-      const res = await fetch("/api/admin/orders/create/stock-refresh", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ warehouse }),
-      });
+      const res = await fetch("/api/admin/orders/create/sap-sync", { method: "POST" });
       const data = await res.json();
-      if (!res.ok) { setError({ text: data.error || "Stock refresh failed" }); return; }
-      const at = new Date(data.refreshedAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      setStockRefreshNote(`${warehouse} stock refreshed from SAP at ${at}${data.cached ? " (just now)" : ` — ${data.rows} items`}`);
-      setLines(await reprice(detail.customer.sap_card_code, warehouse, lines));
+      if (!res.ok) { setError({ text: data.error || "Sync from SAP failed" }); return; }
+      if (data.error) setError({ text: data.error });
+      const at = new Date(data.syncedAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const p = data.promotions && !("error" in data.promotions) ? data.promotions as { rows: number; inserted: number; deleted: number } : null;
+      const st = data.stock && !("error" in data.stock) ? data.stock as { rows: number; changed: number; removed: number } : null;
+      const parts = [
+        p && (p.inserted || p.deleted ? `promotions ${p.inserted} new / ${p.deleted} removed` : "promotions up to date"),
+        st && (st.changed || st.removed ? `stock ${st.changed + st.removed} changed` : "stock up to date"),
+      ].filter(Boolean);
+      setStockRefreshNote(`Synced from SAP at ${at}${data.cached ? " (just now)" : ""} — ${parts.join(", ") || "nothing synced"}`);
+      if (detail && warehouse) setLines(await reprice(detail.customer.sap_card_code, warehouse, lines));
     } catch {
-      setError({ text: "Network error — stock not refreshed" });
+      setError({ text: "Network error — not synced from SAP" });
     } finally {
       setStockRefreshing(false);
     }
@@ -822,7 +830,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
     if (!missing.length) return;
     fetch(`/api/admin/orders/vat-rates?items=${encodeURIComponent(missing.join(","))}`)
       .then((r) => r.json()).then((j) => setVatRates((x) => ({ ...x, ...(j.rates ?? {}) }))).catch(() => undefined);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the set of products changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the set of products changes
   }, [vatCodesKey]);
   const vat = priced.reduce((s, x) => { const r = vatRates[x.line.product.sapItemCode]; return s + (r !== undefined ? Math.round((x.total * r) / 100) : 0); }, 0);
   const totalWithVat = total + vat;
@@ -846,7 +854,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
     const ask = short && (!editOrder || own > 0 || qty > ordered);
     const title = avail == null ? undefined
       : own > 0 ? `${num(avail - own)} free in SAP + ${num(own)} held by this order's own Sales Order`
-      : editOrder && ordered > 0 ? `Free stock now. This order (not in SAP yet) reserves nothing — ordered ${num(ordered)}` : undefined;
+        : editOrder && ordered > 0 ? `Free stock now. This order (not in SAP yet) reserves nothing — ordered ${num(ordered)}` : undefined;
     return { qty, short, ask, own, ordered, title, missing: short && avail != null ? qty - avail : 0 };
   };
   const overStock = [...new Map(lines.map((l) => [l.product.sapItemCode, l.product])).values()]
@@ -981,9 +989,18 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                 </span>
               )}
             </h2>
-            {!editOrder && !isMobile && <p style={{ ...hint, marginTop: 2 }}>Prices follow the customer&apos;s own price list, contract and promotions. The order is reviewed and pushed to SAP from its order page.</p>}
+            {stockRefreshNote && <p style={{ ...hint, marginTop: 2, color: "var(--color-success, #15803D)" }}>✓ {stockRefreshNote}</p>}
           </div>
-          <button onClick={requestClose} aria-label="Close" style={{ ...btn("secondary"), padding: isMobile ? "0.5rem 0.75rem" : "0.375rem 0.625rem", flexShrink: 0 }}>✕</button>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginLeft: "auto" }}>
+            <button type="button" onClick={syncFromSap} disabled={stockRefreshing || repricing}
+              title="Sync SAP promotion programs and stock"
+              style={{ ...btn("secondary", stockRefreshing || repricing), padding: isMobile ? "0.5rem 0.75rem" : "0.375rem 0.75rem", flexShrink: 0, whiteSpace: "nowrap" }}>
+              <span aria-hidden style={{ display: "inline-block", animation: stockRefreshing ? "spin 0.9s linear infinite" : undefined }}>⟳</span>
+              {" "}{stockRefreshing ? "Syncing…" : isMobile ? "Sync" : "Sync"}
+              <style>{"@keyframes spin { to { transform: rotate(360deg); } }"}</style>
+            </button>
+            <button onClick={requestClose} aria-label="Close" style={{ ...btn("secondary"), padding: isMobile ? "0.5rem 0.75rem" : "0.375rem 0.625rem", flexShrink: 0 }}>✕</button>
+          </div>
         </div>
 
         {created ? (
@@ -1079,13 +1096,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                         {!detail && <option value="">Select a customer first</option>}
                         {detail?.warehouses.map((w) => <option key={w.code} value={w.code}>{w.code}{w.name ? ` – ${w.name}` : ""}</option>)}
                       </select>
-                      <button type="button" onClick={refreshStock} disabled={!warehouse || stockRefreshing || repricing}
-                        aria-label="Refresh stock from SAP" title={stockRefreshNote || (warehouse ? `Refresh ${warehouse}'s stock from SAP (Avail Qty)` : "Select a warehouse first")}
-                        style={{ ...btn("secondary", !warehouse || stockRefreshing || repricing), padding: "0.35rem 0.5rem", lineHeight: 1, flexShrink: 0 }}>
-                        <span aria-hidden style={{ display: "inline-block", animation: stockRefreshing ? "spin 0.9s linear infinite" : undefined }}>🔄</span>
-                      </button>
                     </div>
-                    <style>{"@keyframes spin { to { transform: rotate(360deg); } }"}</style>
                   </div>
 
                   {/* SO date (create only) — SAP DocDate */}
@@ -1668,8 +1679,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
               </div>
               {!isMobile && (
                 <div style={{ display: "flex", gap: "0.5rem" }}>
-                    <button style={btn("secondary", saving)} onClick={requestClose} disabled={saving}>Cancel</button>
-                    <button style={btn("primary", !canCreate)} onClick={create} disabled={!canCreate}>{saveLabel}</button>
+                  <button style={btn("secondary", saving)} onClick={requestClose} disabled={saving}>Cancel</button>
+                  <button style={btn("primary", !canCreate)} onClick={create} disabled={!canCreate}>{saveLabel}</button>
                 </div>
               )}
             </div>

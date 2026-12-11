@@ -6,9 +6,10 @@ import { isOrderInAdminScope } from "@/lib/adminScope";
 import { getOrderWarehouses } from "@/lib/adminOrderCreate";
 import { recalculateLinkedGiftQty } from "@/lib/orderGifts";
 import { recalculateOrderTotals } from "@/lib/orderTotals";
-import { canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget } from "@/lib/orderSapUpdate";
+import { canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, sapSourcedEditLock } from "@/lib/orderSapUpdate";
 import { audited, logAuditEvent } from "@/lib/auditLog";
 import { getCustomerForAdmin } from "@/lib/adminOrderCreate";
+import { sapOrderSourceReady } from "@/lib/sapOrderImport";
 import { loadOrderForEdit, fullEditLock, orderBrandOf, staffEditPricer, saveOrderEdit, editNote, OrderEditError, type OrderEditInput } from "@/lib/orderEdit";
 import { postOrderMessage } from "@/lib/orderMessages";
 import { cleanStaffEmail } from "@/lib/customerContact";
@@ -68,6 +69,8 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
   if (order.ar_status === "approved") return NextResponse.json({ error: "This order is AR Approved — it can't be edited" }, { status: 409 });
   if (order.sap_doc_entry) {
     try {
+      const sapLock = await sapSourcedEditLock({ source: await orderSourceOf(orderId), sap_doc_entry: order.sap_doc_entry });
+      if (sapLock) return NextResponse.json({ error: sapLock }, { status: 409 });
       await resolveSapOrderTarget(order);
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 409 });
@@ -171,6 +174,13 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
 }
 
 // Every call is written to the audit log (who, role, target, request, outcome).
+/** orders.source ('portal' / 'sap'); 'portal' before scripts/migrate_sap_orders.mjs. */
+async function orderSourceOf(orderId: number): Promise<string> {
+  if (!(await sapOrderSourceReady())) return "portal";
+  const r = await queryOne<{ source: string }>(`SELECT source FROM orders WHERE company_id = ? AND id = ?`, [getCompanyId(), orderId]);
+  return r?.source ?? "portal";
+}
+
 export const PATCH = audited({ action: "order_edit", entityType: "order", entityParam: "id" }, PATCHHandler);
 
 /**
@@ -195,6 +205,8 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
     // In SAP: only staff who can Update SAP, and only while the SAP document is still open (not delivered / invoiced).
     if (!canEditSapOrders(session)) return NextResponse.json({ error: "This order is in SAP — only Admin, Accountant, System Admin and Sales can edit it" }, { status: 403 });
     try {
+      const sapLock = await sapSourcedEditLock({ source: await orderSourceOf(orderId), sap_doc_entry: order.sap_doc_entry });
+      if (sapLock) return NextResponse.json({ error: sapLock }, { status: 409 });
       await resolveSapOrderTarget(order);
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 409 });

@@ -7,7 +7,7 @@ import { loadConfig, getCompanyId } from "@/lib/config";
 import type { PoolConnection } from "mysql2/promise";
 import { withTableLocks } from "@/lib/db/tableLock";
 import { resetIdsAfterSync } from "@/lib/db/idReset";
-import { queryHanaInventoryByWarehouse, configWarehouseCodes } from "@/lib/hana/inventoryQuery";
+import { queryHanaInventoryByWarehouse, configWarehouseCodes, queryHanaBatchStock } from "@/lib/hana/inventoryQuery";
 
 /** Parse a ready-made SQL IN-list literal from config.json (e.g. "'1000','1001'") into plain codes. */
 function parseSqlInList(sqlInList: string): Set<string> {
@@ -265,7 +265,12 @@ async function syncInventoryStockUnlocked(): Promise<{ rowsSynced: number }> {
   const masterdata = loadConfig().masterdata;
   const [rows, batchRows] = await Promise.all([
     queryHanaInventoryByWarehouse(configWarehouseCodes(), undefined, { includeOnOrderOnly: true }),
-    sap.getBatchStock(masterdata.itemGroup, masterdata.wareHouse),
+    // Batches straight from HANA (one round trip, ~0.3 s); the Service Layer SQLQuery (pages of ~20
+    // rows, 20 s+) only if HANA refuses.
+    queryHanaBatchStock(configWarehouseCodes()).catch((e) => {
+      console.warn("[Stock sync] HANA batch read failed, using the Service Layer:", e instanceof Error ? e.message : e);
+      return sap.getBatchStock(masterdata.itemGroup, masterdata.wareHouse);
+    }),
   ]);
 
   const shelfLifeByKey = new Map<string, number>();
