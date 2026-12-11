@@ -19,7 +19,7 @@ import { getAdminWarehouseCodes } from "@/lib/adminWarehouses";
 import { audited, logAuditEvent } from "@/lib/auditLog";
 import { recalculateOrderTotals } from "@/lib/orderTotals";
 import { notifyApprovalNeeded, notifySafely } from "@/lib/staffNotifications";
-import { canEditOrders, canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, committedBySalesOrder, type SapOrderTarget, sapSourcedEditLock } from "@/lib/orderSapUpdate";
+import { canEditOrders, canEditSapOrders, NON_EDITABLE_STATUSES, resolveSapOrderTarget, committedBySalesOrder, type SapOrderTarget, sapSourcedEditLock, assignUpdateLineNums } from "@/lib/orderSapUpdate";
 import { sapOrderSourceReady } from "@/lib/sapOrderImport";
 import { forgetApprovalChecks } from "@/lib/soApproval/service";
 import { getAllowBackDate, getOrderDocDate } from "@/lib/backDate";
@@ -1102,7 +1102,8 @@ async function POSTHandler(
     })
     .filter((l): l is NonNullable<typeof l> => l !== null);
 
-  // "Update SAP" replaces the lines by POSITION: Service Layer reuses the existing line at
+  // "Update SAP" replaces the lines by POSITION (lines past the first changed item get fresh
+  // LineNums — assignUpdateLineNums — so this now matters only for kept lines): Service Layer reuses the existing line at
   // each index and only overwrites the fields sent, so a line that was a discount line and
   // now carries an item kept that discount line's U_PM_* / U_CTKM / U_CTKM_NAME — and SAP
   // shows U_CTKM_NAME as the item's description (SO 12554 line 2 "CHUONG TRINH MINI
@@ -1278,7 +1279,9 @@ async function POSTHandler(
     const staff = guard.session!;
     const { CardCode: _card, DocDate: _date, DocDueDate: _due, ...rest } = sapPayload;
     void _card; void _date; void _due;
-    const body = { ...rest, U_RelDocs: orderNumber };
+    // Explicit LineNums so no existing SAP line is switched to another item (see assignUpdateLineNums).
+    const numbered = await assignUpdateLineNums(t, rest.DocumentLines);
+    const body = { ...rest, DocumentLines: numbered ?? rest.DocumentLines, U_RelDocs: orderNumber };
     const entity = t.kind === "order" ? "Orders" : "Drafts";
     const docNum = t.docNum ?? order!.sap_doc_num ?? t.docEntry;
     try {

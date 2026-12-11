@@ -167,3 +167,47 @@ export async function sapSourcedEditLock(order: { source?: string | null; sap_do
   if (req.Status === "W") return SAP_AWAITING_APPROVAL_MESSAGE;
   return "This Sales Order has already gone through approval in SAP (Approval Status Report). Please edit directly in SAP system";
 }
+
+/**
+ * LineNums for an "Update SAP" PATCH (B1S-ReplaceCollectionsOnPatch). Service Layer fills a
+ * line sent WITHOUT a LineNum into the existing line at the same position, and on a PATCH it
+ * only writes the fields whose value changed. So a line that lands on an old line of another
+ * item keeps that item's defaults wherever the sent value happens to equal the old one: a
+ * free item replacing another free item keeps UnitPrice 0 → "unchanged" → SAP re-applies the
+ * new item's list price, and IMV's rule 131001725 ("Unit Price must be equal zero for Free
+ * Item") refuses the update (SO 12604; reproduced on a test Draft 2026-12-11).
+ *
+ * The existing lines are kept, by their own LineNum, while the item codes still match position
+ * by position (the usual case: quantities changed). From the first position that doesn't
+ * match, every line is sent with a fresh LineNum above the document's highest one: SAP deletes
+ * the old lines from there and adds these as new lines. An existing line is never switched to
+ * another item, and the lines stay in the order sent (SAP orders lines by LineNum; VisualOrder
+ * in the payload is ignored).
+ *
+ * Returns null when the document's current lines can't be read: the caller sends the lines
+ * without LineNums, as before.
+ */
+export async function assignUpdateLineNums<T extends { ItemCode?: unknown }>(
+  target: SapOrderTarget, lines: T[]
+): Promise<Array<T & { LineNum: number }> | null> {
+  const s = `"${getHanaSchema()}"`;
+  const table = target.kind === "order" ? `${s}."RDR1"` : `${s}."DRF1"`;
+  let current: { LineNum: number; ItemCode: string }[];
+  try {
+    current = await queryHana<{ LineNum: number; ItemCode: string }>(
+      `SELECT "LineNum", "ItemCode" FROM ${table} WHERE "DocEntry" = ${Number(target.docEntry)}${target.kind === "draft" ? ` AND "ObjType" = '17'` : ""} ORDER BY "VisOrder", "LineNum"`
+    );
+  } catch (e) {
+    console.warn(`[orderSapUpdate] lines of SAP ${target.kind} ${target.docEntry} not read — updating without LineNums:`, e instanceof Error ? e.message : e);
+    return null;
+  }
+  if (!current.length) return null;
+  let next = Math.max(...current.map((l) => Number(l.LineNum))) + 1;
+  let keeping = true;
+  return lines.map((line, i) => {
+    const old = current[i];
+    if (keeping && old && String(old.ItemCode) === String(line.ItemCode)) return { ...line, LineNum: Number(old.LineNum) };
+    keeping = false;
+    return { ...line, LineNum: next++ };
+  });
+}
