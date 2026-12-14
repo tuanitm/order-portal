@@ -10,6 +10,7 @@ import { useIsMobile, STAFF_MOBILE_QUERY } from "@/hooks/useIsMobile";
 /** On a phone, moving the focus pops the keyboard over the form — only the first field (customer) is focused there. */
 const onPhone = () => typeof window !== "undefined" && window.matchMedia(STAFF_MOBILE_QUERY).matches;
 import { allocateFreeQty, programTotals, promoForQty, promoMinLabel, totalsQty, type ProductWithPricing } from "@/types/product";
+import { FOC_REASON_CODES, isFocReason as isFoc } from "@/lib/focReasonCodes";
 import { IMPORT_TEMPLATE_COLUMNS_EN, IMPORT_TEMPLATE_COLUMNS_VI } from "@/lib/importTemplate";
 
 /**
@@ -62,9 +63,9 @@ interface Line {
   qty: number;
   promotionCode: string | null;
   giveawayKey: string | null;
-  /** SAP line Reason (U_Reason, "@MDM_GE_REASON"); a FOC reason makes the line free (Unit Price 0). */
+  /** SAP line Reason (U_Reason, "@MDM_GE_REASON"); a FOC reason makes the line free (Base / Unit Price 0). */
   reasonCode?: string | null;
-  /** FOC line: U_FOCPrice (null = the price-list price) and U_FOCLineTotal (null = FOC Price x qty). */
+  /** FOC line: U_FOCPrice (null = the Base Price) and U_FOCLineTotal (null = FOC Price x qty). */
   focPrice?: number | null;
   focTotal?: number | null;
   /** Set when re-pricing (customer/warehouse change) no longer finds the item. */
@@ -76,8 +77,8 @@ interface Reason { code: string; name: string; docType: string | null }
 const REASON_GROUPS: Record<string, string> = {
   "30": "Sales", "40": "Sales return / allowance", "10": "Goods receipt", "20": "Goods issue", "50": "Purchase return / allowance", "60": "Transfer",
 };
-const FOC_CODES = new Set(["302001", "302002", "302003"]);
-const isFoc = (code: string | null | undefined) => !!code && FOC_CODES.has(code);
+/** "301001 / 302001 / 302002 / 302003" — for tooltips. */
+const FOC_CODES_TEXT = FOC_REASON_CODES.join(" / ");
 
 interface CreatedOrder { orderId: number; orderNumber: string; grandTotal: number; brandCode: string | null }
 
@@ -97,6 +98,8 @@ export interface DuplicateSource {
   /** Edit mode: the order's contact phone. */
   contactPhone?: string | null;
   contactEmail?: string | null;
+  /** FOC order (orders.is_foc): every line free — the "FOC" tick. */
+  foc?: boolean;
   /** Buy lines only — gift lines are rebuilt from giveawayKey. */
   lines: { sapItemCode: string; quantity: number; promotionCode: string | null; giveawayKey: string | null; reasonCode?: string | null; focPrice?: number | null; focLineTotal?: number | null }[];
 }
@@ -185,20 +188,25 @@ async function readImportFile(file: File): Promise<{ qty: Map<string, { code: st
 }
 
 /** Same formula as the server (buildOrderLines) and the storefront — preview only. */
-/** The gift program a line uses (its pick, else the best match) — FOC lines have none. */
-function giveawayOfLine(line: Line) {
-  if (isFoc(line.reasonCode)) return undefined;
+/** The gift program a line uses (its pick, else the best match) — FOC lines (and FOC orders) have none. */
+function giveawayOfLine(line: Line, focOrder = false) {
+  if (focOrder || isFoc(line.reasonCode)) return undefined;
   const p = line.product;
   return p.giveawayOptions.find((o) => giveawayKeyOf(o) === line.giveawayKey) ?? p.giveawayOptions[0];
 }
 
-function priceLine(line: Line, totals?: Map<string, number>, groupFree?: number) {
+/**
+ * One line's prices. `focOrder` = the "FOC" tick (whole order free): Base Price, Unit Price and FOC
+ * Price 0 for every line; a line with a FOC Reason (on any order) is free too, with FOC Price = Base
+ * Price by default. `foc` in the result = the line has a FOC Reason (FOC Price / FOC Total editable).
+ */
+function priceLine(line: Line, totals?: Map<string, number>, groupFree?: number, focOrder = false) {
   const p = line.product;
-  // FOC: free of charge — no discount, no program; its value is FOC Price / FOC Total.
-  if (isFoc(line.reasonCode)) {
-    const focPrice = Math.round(line.focPrice ?? p.listPrice ?? p.basePrice);
-    const focTotal = Math.round(line.focTotal ?? focPrice * line.qty);
-    return { promoPct: 0, unit: 0, total: 0, base: 0, giveaway: undefined, freeQty: 0, extraQty: 0, foc: true, focPrice, focTotal };
+  const focReason = isFoc(line.reasonCode);
+  if (focOrder || focReason) {
+    const focPrice = focReason ? Math.round(line.focPrice ?? p.basePrice) : 0;
+    const focTotal = focReason ? Math.round(line.focTotal ?? focPrice * line.qty) : 0;
+    return { promoPct: 0, unit: 0, total: 0, base: 0, baseUnit: 0, giveaway: undefined, freeQty: 0, extraQty: 0, foc: focReason, focPrice, focTotal };
   }
   const promo = promoForQty(p.promotionOptions, totals ? totalsQty(totals, line.qty) : line.qty, line.promotionCode);
   const promoPct = promo ? Number(promo.pct) : 0;
@@ -209,7 +217,7 @@ function priceLine(line: Line, totals?: Map<string, number>, groupFree?: number)
   // Promotion "case c": the same program also gives the bought item itself.
   const extra = giveaway?.extra;
   const extraQty = extra && extra.buyQty && extra.giveQty ? Math.floor(line.qty / extra.buyQty) * extra.giveQty : 0;
-  return { promoPct, unit, total: unit * line.qty, base: p.basePrice * line.qty, giveaway, freeQty, extraQty, foc: false, focPrice: 0, focTotal: 0 };
+  return { promoPct, unit, total: unit * line.qty, base: p.basePrice * line.qty, baseUnit: p.basePrice, giveaway, freeQty, extraQty, foc: false, focPrice: 0, focTotal: 0 };
 }
 
 const label: CSSProperties = { fontSize: "0.6875rem", fontWeight: 700, color: "var(--text-secondary, #64748B)", textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: "0.25rem", display: "block" };
@@ -428,8 +436,13 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
       .catch(() => setReasons({ list: [], ready: false, canEdit: false, focCustomers: [], error: "Could not load the Reason list" }));
   }, []);
   const reasonLocked = !reasons.canEdit ? "Only Sales and Admin users can set the Reason / FOC" : null;
-  /** "FOC" checkbox (off by default): shows Reason / FOC Price / FOC Total instead of the STD / CT / PM Disc % columns. */
+  /**
+   * "FOC" checkbox (off by default) = a FOC order (orders.is_foc): every line free — Base Price, Unit Price
+   * and FOC Price 0, no discount / promotion / gift (like SAP SO SOO261027032) — and the Reason / FOC Price /
+   * FOC Total columns shown instead of the STD / CT / PM Disc % ones. Settings → FOC customers only.
+   */
   const [focMode, setFocMode] = useState(false);
+  const focOrder = focMode;
   const reasonGroups = useMemo(() => {
     const order = ["30", "40", "10", "20", "50", "60"];
     const groups = new Map<string, Reason[]>();
@@ -586,6 +599,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
       setCustomerQuery(initial.customerCode);
       setRemark(initial.remark ?? "");
       setInvRemark(initial.invRemark ?? "");
+      if (initial.foc) setFocMode(true);
       setRefNo(initial.refNo ?? "");
       const wh = await loadCustomer(initial.customerCode, initial);
       if (!wh) return;
@@ -725,7 +739,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   const updateLine = (uid: string, patch: Partial<Line>) =>
     setLines((prev) => prev.map((l) => (l.uid === uid ? { ...l, ...patch } : l)));
   const removeLine = (uid: string) => setLines((prev) => prev.filter((l) => l.uid !== uid));
-  /** Reason picked: a FOC reason starts FOC Price / FOC Total from the price-list price. */
+  /** Reason picked: a FOC reason starts FOC Price / FOC Total from the Base Price. */
   const setReason = (uid: string, code: string) => updateLine(uid, { reasonCode: code || null, focPrice: null, focTotal: null });
   /** Another line for the same item (e.g. part of the quantity as FOC), right below it. */
   const copyLine = (uid: string) => setLines((prev) => {
@@ -816,10 +830,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   };
 
   // ── Totals & checks ──
-  // Minimum-quantity programs count every non-FOC line of the order they cover.
-  const programQty = useMemo(() => programTotals(lines.filter((l) => !isFoc(l.reasonCode)).map((l) => ({ qty: l.qty, options: l.product.promotionOptions }))), [lines]);
-  const freeQtys = useMemo(() => allocateFreeQty(lines.map((l) => ({ qty: l.qty, give: giveawayOfLine(l) ?? null }))), [lines]);
-  const priced = useMemo(() => lines.map((l, i) => ({ line: l, ...priceLine(l, programQty, freeQtys[i]) })), [lines, programQty, freeQtys]);
+  // Minimum-quantity programs count every non-FOC line of the order they cover (none on a FOC order).
+  const programQty = useMemo(() => programTotals(lines.filter((l) => !focOrder && !isFoc(l.reasonCode)).map((l) => ({ qty: l.qty, options: l.product.promotionOptions }))), [lines, focOrder]);
+  const freeQtys = useMemo(() => allocateFreeQty(lines.map((l) => ({ qty: l.qty, give: giveawayOfLine(l, focOrder) ?? null }))), [lines, focOrder]);
+  const priced = useMemo(() => lines.map((l, i) => ({ line: l, ...priceLine(l, programQty, freeQtys[i], focOrder) })), [lines, programQty, freeQtys, focOrder]);
   const subtotal = priced.reduce((s, x) => s + x.base, 0);
   const total = priced.reduce((s, x) => s + x.total, 0);
   // VAT % per item (its SAP VAT group), fetched once per new item; VAT per line rounded to whole VND like the order page.
@@ -895,8 +909,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
         supervisor: supervisor || null, remark, invRemark, refNo,
         ...(editOrder ? {} : { docDate: soDate }),
         contactEmail: emailCheck.ok ? emailCheck.value ?? "" : contactEmail,
+        // FOC order: every line free (the server prices them 0 and sets orders.is_foc).
+        foc: focOrder,
         lines: lines.map((l) => {
-          const x = priceLine(l, programQty, freeQtys[lines.indexOf(l)]);
+          const x = priceLine(l, programQty, freeQtys[lines.indexOf(l)], focOrder);
           return {
             sapItemCode: l.product.sapItemCode, quantity: l.qty, promotionCode: l.promotionCode, giveawayKey: l.giveawayKey,
             ...(l.reasonCode ? { reasonCode: l.reasonCode } : {}),
@@ -942,16 +958,17 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   };
 
   const c = detail?.customer;
-  // Reason / FOC columns: only for Settings → FOC customers (or an order that already has reason lines).
-  // FOC mode: the "FOC" checkbox — only for Settings → FOC customers; always on while a line has a reason (edit / copy of a FOC order).
+  // Reason / FOC columns: on a FOC order (the "FOC" tick), or an order that already has reason lines.
+  // The tick itself: only for Settings → FOC customers (an existing FOC order keeps it even if the customer left the list).
   const isFocCust = !!c && reasons.focCustomers.includes(c.sap_card_code.toUpperCase());
   const hasReasonLines = lines.some((l) => l.reasonCode);
-  const showFoc = (focMode && isFocCust) || hasReasonLines;
+  const showFoc = focMode || hasReasonLines;
+  const canTickFoc = !!c && (isFocCust || focMode) && !reasonLocked;
   const toggleFoc = (on: boolean) => {
     if (on) { setFocMode(true); return; }
     if (hasReasonLines) {
       const n = lines.filter((l) => l.reasonCode).length;
-      if (!window.confirm(`Turn FOC off? The Reason / FOC Price of ${n} line${n > 1 ? "s" : ""} will be removed (FOC lines go back to normal prices).`)) return;
+      if (!window.confirm(`Turn FOC off? Every line goes back to its normal price and the Reason / FOC Price of ${n} line${n > 1 ? "s" : ""} will be removed.`)) return;
       setLines((prev) => prev.map((l) => (l.reasonCode ? { ...l, reasonCode: null, focPrice: null, focTotal: null } : l)));
     }
     setFocMode(false);
@@ -1248,13 +1265,14 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                 {repricing ? "Updating prices…" : lines.length > 0 ? `${lines.length} item${lines.length > 1 ? "s" : ""}` : ""}
               </span>
               <label
-                title={!c ? "Select a customer first" : !isFocCust && !hasReasonLines ? `${c.sap_card_code} is not a FOC customer (Settings → FOC customers)` : reasonLocked ?? "FOC order: Reason / FOC Price / FOC Total columns"}
+                title={!c ? "Select a customer first" : !isFocCust && !focMode ? `${c.sap_card_code} is not a FOC customer (Settings → FOC customers)`
+                  : reasonLocked ?? `FOC order: every line free of charge — Base Price, Unit Price and FOC Price 0, no discount or promotion. A line with a FOC Reason (${FOC_CODES_TEXT}) gets FOC Price = Base Price.`}
                 style={{
                   display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.875rem", fontWeight: 700, whiteSpace: "nowrap",
-                  cursor: !c || (!isFocCust && !hasReasonLines) || reasonLocked ? "not-allowed" : "pointer",
-                  opacity: !c || (!isFocCust && !hasReasonLines) ? 0.45 : 1
+                  cursor: canTickFoc ? "pointer" : "not-allowed",
+                  opacity: !c || (!isFocCust && !focMode) ? 0.45 : 1
                 }}>
-                <input type="checkbox" checked={showFoc} disabled={!c || (!isFocCust && !hasReasonLines) || !!reasonLocked}
+                <input type="checkbox" checked={focMode} disabled={!canTickFoc}
                   onChange={(e) => toggleFoc(e.target.checked)} />
                 FOC
               </label>
@@ -1270,7 +1288,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                 </div>
               ) : isMobile ? (
                 <div className="m-card-list" style={{ padding: "0.625rem 0.75rem" }}>
-                  {priced.map(({ line, promoPct, unit, total: lineTotal, giveaway, freeQty, extraQty, foc, focPrice, focTotal: lineFocTotal }) => {
+                  {priced.map(({ line, promoPct, unit, total: lineTotal, baseUnit, giveaway, freeQty, extraQty, foc, focPrice, focTotal: lineFocTotal }) => {
                     const p = line.product;
                     const st = stockOf(p);
                     const over = st.short;
@@ -1329,14 +1347,14 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                           <span style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>{p.uom}</span>
                           <span style={{ marginLeft: "auto", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
                             <span style={{ display: "block", fontWeight: 800 }}>{money(lineTotal)}</span>
-                            <span style={{ ...hint, marginTop: 0 }}>{money(unit)} each</span>
+                            <span style={{ ...hint, marginTop: 0 }}>{money(unit)} each{focOrder ? " · FOC" : ""}</span>
                           </span>
                         </div>
                         <div style={{ ...hint, marginTop: 6, color: over ? "#DC2626" : undefined, fontWeight: over ? 700 : undefined }} title={st.title}>
                           Avail {num(p.availableQty)}{over ? ` · short ${num(st.missing)}` : ""}
                           {!showFoc && [["STD", p.periodDiscPct], ["CT", p.contractDiscPct], ["PM", promoPct]].filter(([, v]) => Number(v) > 0)
                             .map(([k, v]) => <span key={String(k)} style={{ color: "var(--text-tertiary, #94A3B8)", fontWeight: 400 }}> · {k} {pct(Number(v))}</span>)}
-                          <span style={{ color: "var(--text-tertiary, #94A3B8)", fontWeight: 400 }}> · Base {money(p.basePrice)}</span>
+                          <span style={{ color: "var(--text-tertiary, #94A3B8)", fontWeight: 400 }}> · Base {money(baseUnit)}</span>
                         </div>
                         {showFoc && (
                           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
@@ -1354,6 +1372,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                 </optgroup>
                               ))}
                             </select>
+                            {!foc && focOrder && <span style={{ ...hint, marginTop: 0, alignSelf: "center" }}>FOC Price 0₫ · Reason optional (a FOC Reason {FOC_CODES_TEXT} values the line at Base Price)</span>}
                             {foc && <>
                               <label style={{ ...hint, marginTop: 0 }}>FOC Price
                                 <AmountInput value={focPrice} disabled={!!reasonLocked} onChange={(v) => updateLine(line.uid, { focPrice: v, focTotal: null })}
@@ -1411,15 +1430,15 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                       <th style={{ ...th, textAlign: "right" }}>Unit Price</th>
                       <th style={{ ...th, textAlign: "right" }}>Line Total</th>
                       {showFoc && <>
-                        <th style={th} title="SAP line Reason (U_Reason). FOC reasons (302001 / 302002 / 302003) make the line free: Unit Price 0, value in FOC Price / FOC Total">Reason</th>
-                        <th style={{ ...th, textAlign: "right" }} title="U_FOCPrice — FOC lines only; the price-list price by default">FOC Price</th>
+                        <th style={th} title={`SAP line Reason (U_Reason). FOC reasons (${FOC_CODES_TEXT}) make the line free: Base / Unit Price 0, value in FOC Price / FOC Total`}>Reason</th>
+                        <th style={{ ...th, textAlign: "right" }} title="U_FOCPrice — lines with a FOC Reason: the Base Price by default; 0 on the other lines of a FOC order">FOC Price</th>
                         <th style={{ ...th, textAlign: "right" }} title="U_FOCLineTotal — FOC lines only; FOC Price x Qty by default">FOC Total</th>
                       </>}
                       <th style={th}></th>
                     </tr>
                   </thead>
                   <tbody>
-                    {priced.map(({ line, promoPct, unit, total: lineTotal, giveaway, freeQty, extraQty, foc, focPrice, focTotal: lineFocTotal }) => {
+                    {priced.map(({ line, promoPct, unit, total: lineTotal, baseUnit, giveaway, freeQty, extraQty, foc, focPrice, focTotal: lineFocTotal }) => {
                       const p = line.product;
                       const st = stockOf(p);
                       const over = st.short;
@@ -1474,7 +1493,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             />
                           </td>
                           <td style={td}>{p.uom}</td>
-                          <td style={num_}>{money(p.basePrice)}</td>
+                          <td style={num_}>{money(baseUnit)}</td>
                           {!showFoc && <>
                             <td style={num_}>{pct(p.periodDiscPct)}</td>
                             <td style={num_}>{pct(p.contractDiscPct)}</td>
@@ -1493,7 +1512,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                     : line.reasonCode ? `${line.reasonCode} — ${reasons.list.find((r) => r.code === line.reasonCode)?.name ?? ""}` : "No reason")}
                                 style={{ ...styles.input, width: "100%", boxSizing: "border-box", padding: "0.3rem 0.4rem", fontSize: "0.8125rem" }}
                               >
-                                <option value="">—</option>
+                                <option value="">{focOrder ? "— (no reason)" : "—"}</option>
                                 {reasonGroups.map(([g, list]) => (
                                   <optgroup key={g} label={REASON_GROUPS[g] ?? (g ? `Type ${g}` : "Other")}>
                                     {list.map((r) => <option key={r.code} value={r.code}>{r.code} - {r.name}</option>)}
@@ -1505,9 +1524,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                               {foc ? (
                                 <AmountInput value={focPrice} disabled={!!reasonLocked}
                                   onChange={(v) => updateLine(line.uid, { focPrice: v, focTotal: null })}
-                                  title={reasonLocked ?? "FOC Price (U_FOCPrice) — the price-list price by default"}
+                                  title={reasonLocked ?? "FOC Price (U_FOCPrice) — the Base Price by default"}
                                   style={{ ...styles.input, width: "100%", boxSizing: "border-box", textAlign: "right", padding: "0.3rem 0.4rem" }} />
-                              ) : <span style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</span>}
+                              ) : focOrder ? <span title="FOC order line — free of charge; Reason optional (a FOC Reason values the line at Base Price)">{money(0)}</span>
+                              : <span style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</span>}
                             </td>
                             <td style={num_}>
                               {foc ? (
@@ -1515,7 +1535,8 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                   onChange={(v) => updateLine(line.uid, { focTotal: v })}
                                   title={reasonLocked ?? "FOC Total (U_FOCLineTotal) — FOC Price x Qty by default"}
                                   style={{ ...styles.input, width: "100%", boxSizing: "border-box", textAlign: "right", padding: "0.3rem 0.4rem", fontWeight: 700 }} />
-                              ) : <span style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</span>}
+                              ) : focOrder ? <span>{money(0)}</span>
+                              : <span style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</span>}
                             </td>
                           </>}
                           <td style={{ ...td, whiteSpace: "nowrap" }}>

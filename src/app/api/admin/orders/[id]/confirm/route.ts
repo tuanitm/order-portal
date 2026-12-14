@@ -26,6 +26,7 @@ import { getAllowBackDate, getOrderDocDate } from "@/lib/backDate";
 import { getOrderInvRemark } from "@/lib/orderInvRemark";
 import { getRefNo } from "@/lib/refNo";
 import { isFocReason, orderLineReasonReady, focLineTotalFor } from "@/lib/orderReasons";
+import { orderFocReady } from "@/lib/orderFoc";
 import { getVatRates } from "@/lib/vatRates";
 import { getSoCustomerFields } from "@/lib/sap-b1/soCustomerFields";
 import { checkSapTotalSafely, sapTotalMismatchMessage } from "@/lib/orderSapTotal";
@@ -37,6 +38,8 @@ interface OrderRow {
   sap_doc_num: number | null;
   remark: string | null;
   sap_doc_entry: number | null;
+  /** FOC order (orders.is_foc): every line pushed at price 0, no discount lines — null before scripts/migrate_order_foc.mjs. */
+  is_foc?: number | null;
   sap_card_code: string | null;
   sap_price_list_num: number | null;
   sap_cus_grp01: string | null;
@@ -285,6 +288,7 @@ async function POSTHandler(
     // created orders); pricing data from the login if there is one, else from
     // the SAP customer record — an admin-created order may have no login.
     `SELECT o.id, o.order_number, o.status, o.sap_doc_num, o.remark, o.sap_doc_entry,
+            ${(await orderFocReady()) ? "o.is_foc," : ""}
             COALESCE(o.sap_card_code, u.sap_card_code) AS sap_card_code,
             COALESCE(u.sap_price_list_num, c.price_list_num) AS sap_price_list_num,
             COALESCE(u.sap_cus_grp01, c.cus_grp01) AS sap_cus_grp01,
@@ -343,6 +347,10 @@ async function POSTHandler(
   // line-building closures defined much further down — capture it once
   // here instead of writing `order.order_number` (and `!`-asserting) everywhere.
   const orderNumber = order.order_number;
+  // FOC order (orders.is_foc): every line free — price 0, no Contract / Promotion Discount line,
+  // no program key; only a line with a FOC Reason carries U_FOCPrice / U_FOCLineTotal (SO SOO261027032).
+  const focOrder = !!order.is_foc;
+  const isFreeLine = (l: { reason_code?: string | null }) => focOrder || isFocReason(l.reason_code);
 
   const allLines = sortOrderLines(await query<OrderLineRow[]>(
     `SELECT ol.id, ol.sap_item_code, ol.item_name, COALESCE(NULLIF(i.item_name_vi, ''), ol.item_name) AS sap_item_name,
@@ -851,8 +859,8 @@ async function POSTHandler(
    */
   const MAX_LINE_TOTAL_GAP = 2;
   function inventoryLinePrice(l: typeof lines[number]): { unitPrice: number; discountPercent: number | undefined } {
-    // FOC line (Reason 302001/302002/302003): free of charge — its value is in U_FOCPrice / U_FOCLineTotal.
-    if (isFocReason(l.reason_code)) return { unitPrice: 0, discountPercent: undefined };
+    // FOC line (FOC Reason, or any line of a FOC order): free of charge — a FOC Reason's value is in U_FOCPrice / U_FOCLineTotal.
+    if (isFreeLine(l)) return { unitPrice: 0, discountPercent: undefined };
     const pd = periodDiscountByItem.get(l.sap_item_code);
     const base = pd?.basePrice ?? Number(l.base_unit_price);
     const pct = pd?.discountPercent;
@@ -917,7 +925,7 @@ async function POSTHandler(
       // Order is added, so there's nothing for this client to set here.
       U_SODate: soDate,
       // Not on a FOC line — SAP's FOC lines never carry it (no program applies).
-      U_PM_BaseLine: isFocReason(l.reason_code) ? undefined : `${meta.index}-${l.sap_item_code}`,
+      U_PM_BaseLine: isFreeLine(l) ? undefined : `${meta.index}-${l.sap_item_code}`,
       // Same as the line's Dscription (the SAP item name).
       ItemDescription: l.sap_item_name,
       U_INVDesc: l.sap_item_name,
@@ -1078,7 +1086,7 @@ async function POSTHandler(
   })() : null;
 
   const contractLines = inventoryLines
-    .filter((l) => !isFocReason(l.reason_code)) // a FOC line has nothing to discount
+    .filter((l) => !isFreeLine(l)) // a FOC line has nothing to discount
     .map((l) => {
       const pct = bestContractDiscountPct(l);
       if (pct === null) return null;
@@ -1090,7 +1098,7 @@ async function POSTHandler(
     .filter((l): l is NonNullable<typeof l> => l !== null);
 
   const promotionLines = inventoryLines
-    .filter((l) => !isFocReason(l.reason_code))
+    .filter((l) => !isFreeLine(l))
     .map((l) => {
       const match = bestPromotionDiscount(l, l.confirm_qty);
       if (!match) return null;

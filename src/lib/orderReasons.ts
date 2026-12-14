@@ -1,6 +1,7 @@
 import { queryHana, getHanaSchema } from "@/lib/hana/client";
 import { queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
+import { FOC_REASON_CODES, isFocReason } from "@/lib/focReasonCodes";
 
 /**
  * Sales Order line Reason — SAP RDR1.U_Reason, linked to the user table
@@ -8,16 +9,16 @@ import { getCompanyId } from "@/lib/config";
  * Admin / Sales create-order dialog; it is stored on order_lines.reason_code
  * and pushed as U_Reason.
  *
- * FOC (free of charge) reasons — 302001 FOC, 302002 FOC (Non-price) GWP,
- * 302003 FOC (Non-price) PWP: the line's Unit Price is 0 (no discounts, no
- * promotion / gift program) and its value goes to U_FOCPrice /
- * U_FOCLineTotal instead — the price-list price by default, editable — with
- * the order's U_FOCbefTax / U_FOCTax / U_FOCTotal summed from them, as in SAP
- * (e.g. SO SOO261130038).
+ * FOC (free of charge) reasons (src/lib/focReasonCodes.ts) — 301001 BÁN HÀNG
+ * GIFT, 302001 FOC, 302002 FOC (Non-price) GWP, 302003 FOC (Non-price) PWP:
+ * the line's Base / Unit Price is 0 (no discounts, no promotion / gift program)
+ * and its value goes to U_FOCPrice / U_FOCLineTotal instead — the Base Price
+ * by default, editable — with the order's U_FOCbefTax / U_FOCTax / U_FOCTotal
+ * summed from them, as in SAP (e.g. SO SOO261130038).
+ * A whole order can also be FOC (orders.is_foc, src/lib/orderFoc.ts): every
+ * line free with FOC Price 0 and no Reason needed (SO SOO261027032).
  */
-export const FOC_REASON_CODES = ["302001", "302002", "302003"] as const;
-export const isFocReason = (code: string | null | undefined): boolean =>
-  !!code && (FOC_REASON_CODES as readonly string[]).includes(code);
+export { FOC_REASON_CODES, isFocReason };
 
 /**
  * Who may set a line Reason / FOC: Sales and Admin roles only (admin_roles.kind

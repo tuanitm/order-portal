@@ -10,6 +10,7 @@ import { getAllowedBrandCodes } from "@/lib/adminScope";
 import { openSalesOrderOf, committedBySalesOrder } from "@/lib/orderSapUpdate";
 import { buildOrderLines, priceItemsForCustomer, getOrderWarehouses, lineRequestKey, type SelfCreateCustomerRow, type SelfCreateLineRequest } from "@/lib/adminOrderCreate";
 import { checkLineReasons, orderLineReasonReady, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError } from "@/lib/orderReasons";
+import { orderFocReady, FOC_ORDER_MIGRATION_HINT } from "@/lib/orderFoc";
 import { roundOrderLines, orderTotalsOf, insertOrderLines } from "@/lib/orderCreate";
 import { getBasePriceListNum } from "@/lib/sap-b1/sync";
 import { getVisibleWarehousesForCustomerGroup } from "@/lib/warehouseVisibility";
@@ -66,6 +67,8 @@ export interface EditableOrder {
   remark: string | null;
   contact_phone: string | null;
   grand_total: number;
+  /** FOC order (orders.is_foc) — every line free; absent before scripts/migrate_order_foc.mjs. */
+  is_foc?: number | null;
 }
 
 export class OrderEditError extends Error {
@@ -77,6 +80,7 @@ export async function loadOrderForEdit(orderId: number, userId?: number): Promis
   return queryOne<EditableOrder>(
     `SELECT o.id, o.order_number, o.status, o.ar_status, o.sap_doc_entry, o.user_id, COALESCE(o.sap_card_code, u.sap_card_code) AS sap_card_code,
             o.warehouse_code, o.bill_to_code, o.ship_to_code, o.supervisor_code, o.remark, o.contact_phone, o.grand_total
+            ${(await orderFocReady()) ? ", o.is_foc" : ""}
        FROM orders o LEFT JOIN users u ON u.company_id = o.company_id AND u.id = o.user_id
       WHERE o.company_id = ? AND o.id = ? ${userId !== undefined ? "AND o.user_id = ?" : ""}`,
     userId !== undefined ? [getCompanyId(), orderId, userId] : [getCompanyId(), orderId]
@@ -225,6 +229,8 @@ export interface OrderEditInput {
   warehouse?: string | null;
   /** Staff only. */
   supervisor?: string | null;
+  /** Staff only: FOC order (orders.is_foc) — every line free; undefined = unchanged. */
+  foc?: boolean;
   lines: SelfCreateLineRequest[];
 }
 
@@ -255,7 +261,8 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
   const companyId = getCompanyId();
 
   // Line Reason / FOC are staff-only: a customer's own edit can't see them, so it
-  // isn't allowed to rebuild (and drop) lines staff gave a reason.
+  // isn't allowed to rebuild (and drop) lines staff gave a reason — nor re-price a FOC order.
+  if (!opts.staff && order.is_foc) throw new OrderEditError("This is a FOC order set by our staff — please ask your sales contact to change it", 409);
   if (!opts.staff && (await orderLineReasonReady())) {
     const r = await queryOne<{ n: number }>(
       `SELECT COUNT(*) AS n FROM order_lines WHERE company_id = ? AND order_id = ? AND reason_code IS NOT NULL`, [companyId, order.id]
@@ -281,6 +288,12 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
   // Settings → FOC customers: every reason line must be one the order already has — same item,
   // reason and FOC Price (its quantity may change, or it may be removed).
   const focCustomer = await isFocCustomer(order.sap_card_code);
+  // FOC order (every line free): staff who may set reasons turn it on / off; on only for FOC customers.
+  const wasFoc = !!order.is_foc;
+  const foc = opts.staff && typeof input.foc === "boolean" ? input.foc : wasFoc;
+  if (foc !== wasFoc && (!opts.staff || !canEnterOrderReasons(opts.staff))) throw new OrderEditError(REASON_INPUT_ERROR, 403);
+  if (foc && !wasFoc && !focCustomer) throw new OrderEditError(focCustomerError(order.sap_card_code ?? "This customer"), 403);
+  if (foc && !wasFoc && !(await orderFocReady())) throw new OrderEditError(FOC_ORDER_MIGRATION_HINT, 409);
   if (opts.staff && (!canEnterOrderReasons(opts.staff) || !focCustomer) && requested.some((l) => l.reasonCode)) {
     const keyOf = (code: string, reason: string | null | undefined, focPrice: unknown) =>
       `${code.toUpperCase()}|${reason ?? ""}|${focPrice === null || focPrice === undefined || focPrice === "" ? "" : Math.round(Number(focPrice))}`;
@@ -325,7 +338,7 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
   } catch {
     throw new OrderEditError("Could not read SAP's reason list (@MDM_GE_REASON) — try again", 502);
   }
-  const built = buildOrderLines(products, requested.filter((l) => !otherBrand.has(l.sapItemCode.toUpperCase())));
+  const built = buildOrderLines(products, requested.filter((l) => !otherBrand.has(l.sapItemCode.toUpperCase())), { foc });
   problems.push(...built.problems);
   if (problems.length) throw new OrderEditError("Some lines can't be saved", 400, problems);
 
@@ -381,6 +394,7 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
     }
     set("contact_email", email);
   }
+  if (foc !== wasFoc) set("is_foc", foc ? 1 : 0);
   set("edited_at", new Date());
   // In SAP already → "changes pending" until Update SAP (same flag as the header / quantity edit).
   if (order.sap_doc_entry) set("sap_outdated_at", new Date());

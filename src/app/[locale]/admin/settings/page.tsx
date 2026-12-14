@@ -394,8 +394,9 @@ export default function SettingsPage() {
                     placeholder="e.g. OTIC0101, MTSM0104, ECSC0201"
                     style={{ display: "block", width: "100%", maxWidth: 640, boxSizing: "border-box", marginTop: 4, padding: "0.4rem 0.6rem", border: "1px solid var(--color-gray-200, #E2E8F0)", borderRadius: 6, fontSize: "0.8125rem" }} />
                   <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary, #64748B)", marginTop: 4 }}>
-                    SAP customer codes separated by &quot;,&quot;. Only orders for these customers show the Reason / FOC Price / FOC Total columns
-                    (create and edit order — Admin and Sales portal); other customers can&apos;t have FOC lines. Empty = no FOC customers. Saved with the settings below.
+                    SAP customer codes separated by &quot;,&quot;. Only these customers can get a FOC order (the &quot;FOC&quot; tick: every line free — Base Price,
+                    Unit Price and FOC Price 0) and Reason / FOC Price / FOC Total lines (create and edit order — Admin and Sales portal); other customers
+                    can&apos;t. Empty = no FOC customers. Saved with the settings below.
                   </span>
                 </label>
               </div>

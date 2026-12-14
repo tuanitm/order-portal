@@ -6,6 +6,7 @@ import { styles, btn, Badge, BackLink } from "../../../admin/adminUi";
 import { useFloatingScroll } from "../../../admin/tableTools";
 import { useStaffBase } from "../../../admin/layout";
 import { vnDateTime } from "@/lib/vnTime";
+import { FOC_REASON_CODES } from "@/lib/focReasonCodes";
 
 /**
  * SO Approval — review one Sales Order.
@@ -108,8 +109,8 @@ const LINE_COL_WIDTH: Record<string, number> = {
   "PM Code": 120, "PM Disc %": 85, "Unit Price": 100, "Line Total": 115, VAT: 130,
   Reason: 200, "FOC Price": 105, "FOC Total": 115,
 };
-/** SAP Reasons that make a line free of charge (Unit Price 0, value in U_FOCPrice / U_FOCLineTotal). */
-const FOC_REASONS = new Set(["302001", "302002", "302003"]);
+/** SAP Reasons that make a line free of charge (Unit Price 0, value in U_FOCPrice / U_FOCLineTotal) — src/lib/focReasonCodes.ts. */
+const FOC_REASONS = new Set<string>(FOC_REASON_CODES);
 
 interface PromotionRule {
   sellingItem: string | null; sellingItemName: string | null; sellingGroup: string | null;

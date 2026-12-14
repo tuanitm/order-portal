@@ -214,11 +214,16 @@ export function freeQtyFor(quantity: number, buyQty: number | undefined, giveQty
  */
 export function buildOrderLines(
   products: ProductWithPricing[],
-  requested: SelfCreateLineRequest[]
+  requested: SelfCreateLineRequest[],
+  opts: {
+    /** FOC order (orders.is_foc): every line free — Base / Unit / FOC Price 0, no discount, promotion or gift. */
+    foc?: boolean;
+  } = {}
 ): { lines: OrderLineInput[]; problems: string[] } {
   const byCode = new Map(products.map((p) => [p.sapItemCode, p]));
+  const focOrder = !!opts.foc;
   // Minimum-quantity programs count all lines of the order they cover (programTotals); FOC lines don't.
-  const totals = programTotals(requested.filter((r) => !isFocReason(r.reasonCode ?? null)).map((r) => ({
+  const totals = programTotals(requested.filter((r) => !focOrder && !isFocReason(r.reasonCode ?? null)).map((r) => ({
     qty: Math.floor(Number(r.quantity)) || 0, options: byCode.get(r.sapItemCode)?.promotionOptions ?? [],
   })));
   const lines: OrderLineInput[] = [];
@@ -228,7 +233,7 @@ export function buildOrderLines(
   // with the free quantity on the group's biggest line — allocateFreeQty.
   const giveawayFor = (r: SelfCreateLineRequest) => {
     const p = byCode.get(r.sapItemCode);
-    if (!p || isFocReason(r.reasonCode ?? null) || r.giveawayKey === "none") return undefined;
+    if (!p || focOrder || isFocReason(r.reasonCode ?? null) || r.giveawayKey === "none") return undefined;
     return (r.giveawayKey && p.giveawayOptions.find((o) => giveawayKeyOf(o) === r.giveawayKey)) || p.giveawayOptions[0];
   };
   const freeByIndex = allocateFreeQty(requested.map((r) => ({ qty: Math.floor(Number(r.quantity)) || 0, give: giveawayFor(r) ?? null })));
@@ -247,11 +252,13 @@ export function buildOrderLines(
 
     const name = p.itemNameVi || p.itemNameEn || p.sapItemCode;
     const reasonCode = r.reasonCode ? String(r.reasonCode) : null;
-    // FOC: free of charge — Unit Price 0, no discount, no promotion / gift program;
-    // its value goes to U_FOCPrice / U_FOCLineTotal (price-list price by default).
-    if (isFocReason(reasonCode)) {
-      const focPrice = Math.round(r.focPrice !== null && r.focPrice !== undefined ? Number(r.focPrice) : p.listPrice ?? p.basePrice);
-      const focLineTotal = Math.round(r.focLineTotal !== null && r.focLineTotal !== undefined ? Number(r.focLineTotal) : focPrice * quantity);
+    // FOC: free of charge — Base / Unit Price 0, no discount, no promotion / gift program.
+    // A FOC Reason puts the line's value in U_FOCPrice (the Base Price by default) /
+    // U_FOCLineTotal; a FOC order's line without one has FOC Price 0 (SO SOO261027032).
+    if (focOrder || isFocReason(reasonCode)) {
+      const focReason = isFocReason(reasonCode);
+      const focPrice = focReason ? Math.round(r.focPrice !== null && r.focPrice !== undefined ? Number(r.focPrice) : p.basePrice) : null;
+      const focLineTotal = focReason ? Math.round(r.focLineTotal !== null && r.focLineTotal !== undefined ? Number(r.focLineTotal) : (focPrice ?? 0) * quantity) : null;
       lines.push({
         sapItemCode: p.sapItemCode, itemName: name, quantity, uom: p.uom || "PCS",
         unitPrice: 0, originalPrice: 0, discountPercent: 0,

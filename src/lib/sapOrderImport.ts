@@ -1,6 +1,7 @@
 import { getPool, query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { queryHana, getHanaSchema } from "@/lib/hana/client";
+import { orderFocReady } from "@/lib/orderFoc";
 
 /**
  * Sales Orders entered in the SAP CLIENT (ORDR / RDR1) → the portal's Orders
@@ -357,7 +358,11 @@ async function writeOrder(
   const sup = cut(h.U_CusSEL04, 50);
   const subtotal = pl.reduce((t, l) => t + Math.round(l.base) * l.quantity, 0);
   const grand = pl.reduce((t, l) => t + Math.round(l.total), 0);
+  // Zero-priced SO (every bought line at 0, e.g. SOO261027032) = a FOC order (orders.is_foc, src/lib/orderFoc.ts).
+  const bought = pl.filter((l) => !l.gift);
+  const isFoc = bought.length > 0 && bought.every((l) => Math.round(l.base) === 0 && Math.round(l.unit) === 0);
   const header = {
+    ...((await orderFocReady()) ? { is_foc: isFoc ? 1 : 0 } : {}),
     sap_card_code: cut(h.CardCode, 50),
     customer_name: cut(h.U_InvName, 255) ?? cut(h.CardName, 255) ?? "",
     delivery_address: str(h.Address2)?.trim() || null,

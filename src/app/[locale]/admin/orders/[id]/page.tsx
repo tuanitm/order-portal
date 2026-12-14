@@ -10,6 +10,7 @@ import ExportOrderDialog from "../ExportOrderDialog";
 import { useFloatingScroll, useColumnWidths } from "../../tableTools";
 import { VN_TIME_ZONE } from "@/lib/vnTime";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { isFocReason } from "@/lib/focReasonCodes";
 
 // 'cancelled' is excluded from the dropdown — it's set exclusively via the
 // dedicated "Cancel Order" button below, which also removes the SAP Draft
@@ -36,6 +37,8 @@ interface OrderDetail {
   grand_total: string; remark: string | null; status: string; sap_doc_entry: number | null;
   /** "Invoice notes" → SAP U_InvNotes (absent before scripts/migrate_order_inv_remark.mjs). */
   inv_remark?: string | null;
+  /** FOC order: every line free (orders.is_foc; absent before scripts/migrate_order_foc.mjs). */
+  is_foc?: number | null;
   /** "Reference" → SAP U_NumAtCard (absent before scripts/migrate_ref_no.mjs). */
   ref_no?: string | null;
   sap_doc_num: number | null; sap_so_number: string | null; created_at: string;
@@ -88,8 +91,7 @@ interface OrderLine {
   foc_line_total?: string | null;
 }
 
-const FOC_CODES = new Set(["302001", "302002", "302003"]);
-const isFocLine = (l: { reason_code?: string | null }) => !!l.reason_code && FOC_CODES.has(l.reason_code);
+const isFocLine = (l: { reason_code?: string | null }) => isFocReason(l.reason_code);
 /** A FOC line's U_FOCLineTotal for its Cfm Qty — same rule as the SAP push (lib/orderReasons.ts focLineTotalFor). */
 function focTotalOf(l: OrderLine): number {
   if (l.foc_line_total != null && Number(l.confirm_qty) === Number(l.quantity)) return Math.round(Number(l.foc_line_total));
@@ -340,9 +342,9 @@ export default function AdminOrderDetailPage() {
   /** SAP SO total vs this order's (null = not in SAP / couldn't check). */
   const [sapTotal, setSapTotal] = useState<{ portal: number; sap: number; diff: number; matches: boolean; message: string | null } | null>(null);
   const [lines, setLines] = useState<OrderLine[]>([]);
-  // Reason / FOC Price / FOC Total columns only when a line has a reason (Settings → FOC customers).
-  const hasReasons = lines.some((l) => !!l.reason_code);
-  // FOC order (a line has a Reason): Reason / FOC Price / FOC Total instead of Cfm Qty and the STD / CT / PM Disc % columns.
+  // Reason / FOC Price / FOC Total columns only on a FOC order or when a line has a reason (Settings → FOC customers).
+  const hasReasons = lines.some((l) => !!l.reason_code) || !!order?.is_foc;
+  // FOC order (the "FOC" tick, or a line has a Reason): Reason / FOC Price / FOC Total instead of Cfm Qty and the STD / CT / PM Disc % columns.
   const FOC_HIDDEN: readonly string[] = ["Cfm Qty", "STD Disc %", "CT Disc %", "PM Disc %"];
   const shownCols = hasReasons
     ? LINE_COLS.filter((c) => !FOC_HIDDEN.includes(c))
@@ -597,6 +599,7 @@ export default function AdminOrderDetailPage() {
       remark: order.remark,
       invRemark: order.inv_remark ?? null,
       refNo: order.ref_no ?? null,
+      foc: !!order.is_foc,
       contactPhone: order.contact_phone,
       contactEmail: order.contact_email ?? null,
       lines: lines.filter((l) => !l.is_gift_line).map((l) => {
@@ -696,6 +699,7 @@ export default function AdminOrderDetailPage() {
               <h1 style={styles.title}>
                 {order.order_number}
                 {order.source === "sap" && <span title="Entered in the SAP client — copied from SAP" style={{ marginLeft: 6, fontSize: "0.7rem", fontWeight: 700, color: "#1D4ED8", background: "#DBEAFE", borderRadius: 4, padding: "1px 5px", fontFamily: "inherit", verticalAlign: "middle" }}>SAP</span>}
+                {!!order.is_foc && <span title="FOC order — every line free of charge (price 0)" style={{ marginLeft: 6, fontSize: "0.7rem", fontWeight: 700, color: "#92400E", background: "#FEF3C7", borderRadius: 4, padding: "1px 5px", fontFamily: "inherit", verticalAlign: "middle" }}>FOC</span>}
                 {(order.sap_card_name || order.customer_name) && (
                   <span style={{
                     fontSize: "0.9rem", fontWeight: 400,

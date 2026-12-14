@@ -8,6 +8,7 @@ import { freeQtyFor } from "@/lib/adminOrderCreate";
 import type { ArSummary } from "@/lib/soApproval/sapData";
 import type { ProductWithPricing } from "@/types/product";
 import { isFocReason, orderLineReasonReady } from "@/lib/orderReasons";
+import { orderFocReady } from "@/lib/orderFoc";
 
 /**
  * The Accountant's five top-down checks for one portal Sales Order:
@@ -65,9 +66,15 @@ interface OrderLineRow {
   giveaway_promotion_name: string | null;
   promo_buy_qty: number | null;
   promo_give_qty: number | null;
-  /** Line Reason (SAP U_Reason) — 302001-3 = FOC, sold at price 0 on purpose. */
+  /** Line Reason (SAP U_Reason) — a FOC reason (src/lib/focReasonCodes.ts): sold at price 0 on purpose. */
   reason_code?: string | null;
+  /** Set on every sold line of a FOC order (orders.is_foc / a zero-priced SAP SO): free of charge, no reason needed. */
+  foc_order?: boolean;
 }
+
+/** Free-of-charge line: a FOC Reason, or any line of a FOC order. */
+const isFocLine = (l: Pick<OrderLineRow, "reason_code" | "foc_order">) => isFocReason(l.reason_code) || !!l.foc_order;
+const focLabel = (l: Pick<OrderLineRow, "reason_code" | "foc_order">) => (isFocReason(l.reason_code) ? `FOC (${l.reason_code})` : "FOC order");
 
 const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -97,6 +104,8 @@ export interface OrderForChecks {
   sapLines?: OrderLineRow[];
   /** SAP DocEntry — names the live stock queries of an SAP-only Sales Order. */
   docEntry?: number;
+  /** FOC order: every line free (orders.is_foc; for a SAP-only SO: every item line priced 0). */
+  foc?: boolean;
 }
 
 const lineNo = (v: unknown) => {
@@ -160,8 +169,10 @@ export async function loadSapSoForChecks(docEntry: number): Promise<OrderForChec
     }
   }
   for (const r of out) r.unit_price = n(r.base_unit_price) * (1 - (n(r.contract_disc_pct) + n(r.promo_disc_pct)) / 100);
+  // Zero-priced SO (every item line PriceBefDi / Price 0, e.g. SOO261027032): a FOC order.
+  const foc = items.length > 0 && items.every((l) => n(l.PriceBefDi) === 0 && n(l.Price) === 0);
   return {
-    id: 0, docEntry: Number(docEntry), sapCardCode: String(hdr.CardCode),
+    id: 0, docEntry: Number(docEntry), sapCardCode: String(hdr.CardCode), foc,
     warehouseCode: items[0]?.WhsCode ? String(items[0].WhsCode) : null,
     customer: {
       cus_grp01: hdr.U_CusGrp01 ? String(hdr.U_CusGrp01) : null, cus_grp02: hdr.U_CusGrp02 ? String(hdr.U_CusGrp02) : null,
@@ -173,10 +184,11 @@ export async function loadSapSoForChecks(docEntry: number): Promise<OrderForChec
 
 export async function loadOrderForChecks(orderId: number): Promise<OrderForChecks | null> {
   const row = await queryOne<{
-    id: number; sap_card_code: string | null; warehouse_code: string | null;
+    id: number; sap_card_code: string | null; warehouse_code: string | null; is_foc?: number | null;
     cus_grp01: string | null; cus_grp02: string | null; cus_grp03: string | null; price_list_num: number | null;
   }>(
     `SELECT o.id, COALESCE(o.sap_card_code, u.sap_card_code) AS sap_card_code, o.warehouse_code,
+            ${(await orderFocReady()) ? "o.is_foc," : ""}
             COALESCE(c.cus_grp01, u.sap_cus_grp01) AS cus_grp01, COALESCE(c.cus_grp02, u.sap_cus_grp02) AS cus_grp02,
             COALESCE(c.cus_grp03, u.sap_cus_grp03) AS cus_grp03, COALESCE(c.price_list_num, u.sap_price_list_num) AS price_list_num
        FROM orders o
@@ -187,7 +199,7 @@ export async function loadOrderForChecks(orderId: number): Promise<OrderForCheck
   );
   if (!row?.sap_card_code) return null;
   return {
-    id: row.id, sapCardCode: row.sap_card_code, warehouseCode: row.warehouse_code,
+    id: row.id, sapCardCode: row.sap_card_code, warehouseCode: row.warehouse_code, foc: !!row.is_foc,
     customer: { cus_grp01: row.cus_grp01, cus_grp02: row.cus_grp02, cus_grp03: row.cus_grp03, price_list_num: row.price_list_num },
   };
 }
@@ -250,6 +262,8 @@ export async function runApprovalChecks(order: OrderForChecks, ar: ArSummary | n
        FROM order_lines WHERE company_id = ? AND order_id = ? ORDER BY id`,
     [getCompanyId(), order.id]
   );
+  // FOC order: every sold line is free of charge, reason or not.
+  if (order.foc) for (const l of lines) if (!l.is_gift_line) l.foc_order = true;
   const sold = lines.filter((l) => !l.is_gift_line);
   const gifts = lines.filter((l) => l.is_gift_line);
   const codes = [...new Set(lines.map((l) => l.sap_item_code))];
@@ -274,14 +288,14 @@ export async function runApprovalChecks(order: OrderForChecks, ar: ArSummary | n
 }
 
 function priceCheck(sold: OrderLineRow[], pricing: Map<string, ProductWithPricing>, sapPrices: Map<string, { price: number | null; service: boolean }> = new Map()): CheckResult {
-  const isFoc = (l: OrderLineRow) => isFocReason(l.reason_code);
+  const isFoc = (l: OrderLineRow) => isFocLine(l);
   // FOC lines must be at selling price 0 — not compared with the price list, but any other price fails.
   const focPrice = (l: OrderLineRow) => r2(Math.max(Math.abs(n(l.base_unit_price)), Math.abs(n(l.unit_price))));
   const focRow = (l: OrderLineRow) => {
     const price = focPrice(l);
     return price === 0
-      ? { item: l.sap_item_code, name: l.item_name, qty: l.quantity, order: 0, standard: `FOC (${l.reason_code}) — price 0, not price-checked`, diff: null, _status: "pass" as CheckStatus }
-      : { item: l.sap_item_code, name: l.item_name, qty: l.quantity, order: price, standard: `FOC (${l.reason_code}) — must be 0`, diff: price, _status: "fail" as CheckStatus };
+      ? { item: l.sap_item_code, name: l.item_name, qty: l.quantity, order: 0, standard: `${focLabel(l)} — price 0, not price-checked`, diff: null, _status: "pass" as CheckStatus }
+      : { item: l.sap_item_code, name: l.item_name, qty: l.quantity, order: price, standard: `${focLabel(l)} — must be 0`, diff: price, _status: "fail" as CheckStatus };
   };
   if (sold.length > 0 && sold.every(isFoc)) {
     const rows = sold.map(focRow);
@@ -346,13 +360,13 @@ function pctCheck(key: "period" | "contract", sold: OrderLineRow[], pricing: Map
     const orderPct = n(key === "period" ? l.period_disc_pct : l.contract_disc_pct);
     const nowPct = p ? (key === "period" ? p.periodDiscPct : p.contractDiscPct) : 0;
     if (orderPct <= 0 && nowPct <= 0) continue; // no discount of this kind for this item
-    if (isFocReason(l.reason_code)) {
+    if (isFocLine(l)) {
       // FOC line: sold at price 0 on purpose, so no discount applies to it (the push writes none,
       // same as the SAP client). A discount valid today is not "missing" here; one ON the line is wrong.
       focRows++;
       rows.push(orderPct > 0
-        ? { item: l.sap_item_code, name: l.item_name, order: r2(orderPct), until: `FOC (${l.reason_code}) — must have no ${label}`, _status: "fail" }
-        : { item: l.sap_item_code, name: l.item_name, order: 0, until: `FOC (${l.reason_code}) — price 0, ${label} not expected`, _status: "pass" });
+        ? { item: l.sap_item_code, name: l.item_name, order: r2(orderPct), until: `${focLabel(l)} — must have no ${label}`, _status: "fail" }
+        : { item: l.sap_item_code, name: l.item_name, order: 0, until: `${focLabel(l)} — price 0, ${label} not expected`, _status: "pass" });
       continue;
     }
     const st: CheckStatus = !p ? "error" : nowPct <= 0 ? "fail"

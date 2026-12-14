@@ -20,6 +20,7 @@ import {
   type SelfCreateLineRequest,
 } from "@/lib/adminOrderCreate";
 import { checkLineReasons, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError } from "@/lib/orderReasons";
+import { orderFocReady, setOrderFoc, FOC_ORDER_MIGRATION_HINT } from "@/lib/orderFoc";
 
 const MAX_LINES = 300;
 
@@ -33,8 +34,9 @@ const MAX_LINES = 300;
  * addresses and Sales Supervisor along. Split into one order per brand, the
  * same as a storefront checkout.
  *
- * Body: { customer, warehouse, billTo?, shipTo?, supervisor?, remark?,
- *         lines: [{ sapItemCode, quantity, promotionCode?, giveawayKey? }] }
+ * Body: { customer, warehouse, billTo?, shipTo?, supervisor?, remark?, foc?,
+ *         lines: [{ sapItemCode, quantity, promotionCode?, giveawayKey?, reasonCode?, focPrice?, focLineTotal? }] }
+ * foc = FOC order (Settings → FOC customers only): every line free — see src/lib/orderFoc.ts.
  */
 async function POSTHandler(request: NextRequest) {
   const guard = await requireAdminPermission(request, "orders");
@@ -43,9 +45,11 @@ async function POSTHandler(request: NextRequest) {
 
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
-  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, invRemark: rawInvRemark, refNo: rawRefNo, lines, docDate: rawDocDate, contactEmail: rawEmail } = body as {
+  const { customer: cardCode, warehouse, billTo, shipTo, supervisor, remark, invRemark: rawInvRemark, refNo: rawRefNo, lines, docDate: rawDocDate, contactEmail: rawEmail, foc: rawFoc } = body as {
     customer?: string; warehouse?: string; billTo?: string | null; shipTo?: string | null;
     supervisor?: string | null; remark?: string | null; invRemark?: string | null; refNo?: string | null; lines?: SelfCreateLineRequest[];
+    /** FOC order: every line free (orders.is_foc) — Settings → FOC customers only. */
+    foc?: boolean;
     /** Order (E-invoice, SAP U_InvEmail) email(s), "a@x.vn; b@y.vn"; omitted = the customer master's. */
     contactEmail?: string | null;
     /** SO date (YYYY-MM-DD) → SAP DocDate; omitted = today. */
@@ -81,10 +85,12 @@ async function POSTHandler(request: NextRequest) {
   const lineKeys = lines.map((l, i) => lineRequestKey({ ...l, sapItemCode: codes[i] }));
   const dupIdx = lineKeys.findIndex((k, i) => lineKeys.indexOf(k) !== i);
   if (dupIdx >= 0) return NextResponse.json({ error: `${codes[dupIdx]} is on the order twice with the same programs and reason — change its quantity instead` }, { status: 400 });
-  // Line Reason / FOC (U_Reason, U_FOCPrice, U_FOCLineTotal) — Sales and Admin only.
-  if (lines.some((l) => l?.reasonCode) && !canEnterOrderReasons(session)) {
+  const foc = rawFoc === true;
+  // Line Reason / FOC (U_Reason, U_FOCPrice, U_FOCLineTotal) and FOC orders — Sales and Admin only.
+  if ((foc || lines.some((l) => l?.reasonCode)) && !canEnterOrderReasons(session)) {
     return NextResponse.json({ error: REASON_INPUT_ERROR }, { status: 403 });
   }
+  if (foc && !(await orderFocReady())) return NextResponse.json({ error: FOC_ORDER_MIGRATION_HINT }, { status: 409 });
   try {
     const reasonProblems = await checkLineReasons(lines.map((l, i) => ({ ...l, sapItemCode: codes[i] })));
     if (reasonProblems.length) return NextResponse.json({ error: "Some lines can't be ordered", problems: reasonProblems }, { status: 400 });
@@ -95,8 +101,8 @@ async function POSTHandler(request: NextRequest) {
   const companyId = getCompanyId();
   const customer = await getCustomerForAdmin(session, cardCode);
   if (!customer) return NextResponse.json({ error: "Customer not found" }, { status: 404 });
-  // Reason / FOC lines only for Settings → FOC customers.
-  if (lines.some((l) => l?.reasonCode) && !(await isFocCustomer(customer.sap_card_code))) {
+  // Reason / FOC lines and FOC orders only for Settings → FOC customers.
+  if ((foc || lines.some((l) => l?.reasonCode)) && !(await isFocCustomer(customer.sap_card_code))) {
     return NextResponse.json({ error: focCustomerError(customer.sap_card_code) }, { status: 403 });
   }
   if (!customer.is_enabled) {
@@ -138,7 +144,8 @@ async function POSTHandler(request: NextRequest) {
     const products = await priceItemsForCustomer(customer, warehouse, { codes: [...new Set(codes)], brands: getAllowedBrandCodes(guard.session) });
     const { lines: orderLines, problems } = buildOrderLines(
       products,
-      lines.map((l, i) => ({ ...l, sapItemCode: codes[i] }))
+      lines.map((l, i) => ({ ...l, sapItemCode: codes[i] })),
+      { foc }
     );
     if (problems.length > 0) {
       return NextResponse.json({ error: "Some lines can't be ordered", problems }, { status: 400 });
@@ -174,6 +181,8 @@ async function POSTHandler(request: NextRequest) {
       );
     }
     if (created.length > 0 && refNo) await setRefNo("orders", created.map((o) => o.orderId), refNo);
+    // FOC order (every line free) — orders.is_foc; the push sends zero-priced lines without discounts.
+    if (created.length > 0 && foc) await setOrderFoc(created.map((o) => o.orderId), true);
     // The chosen SO date (SAP DocDate on push). Before the migration only today is possible — nothing to store.
     if (created.length > 0 && (await orderDocDateReady())) {
       await query(
@@ -186,7 +195,7 @@ async function POSTHandler(request: NextRequest) {
       actorType: "admin", actorId: session.adminId, actorLabel: session.email,
       action: "order_self_create", entityType: "order", entityId: created[0]?.orderId ?? null,
       details: {
-        customer: customer.sap_card_code, warehouse, attachedToLogin: login?.id ?? null,
+        customer: customer.sap_card_code, warehouse, attachedToLogin: login?.id ?? null, ...(foc ? { foc: true } : {}),
         orders: created.map((o) => ({ orderId: o.orderId, orderNumber: o.orderNumber, grandTotal: o.grandTotal })),
       },
       request,
