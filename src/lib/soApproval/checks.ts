@@ -340,11 +340,21 @@ const untilDate = (iso: string | null | undefined) => (iso ? `${iso.slice(8, 10)
 function pctCheck(key: "period" | "contract", sold: OrderLineRow[], pricing: Map<string, ProductWithPricing>): CheckResult {
   const label = key === "period" ? "standard / period discount" : "contract discount";
   const rows: CheckResult["rows"] = [];
+  let focRows = 0;
   for (const l of sold) {
     const p = pricing.get(l.sap_item_code);
     const orderPct = n(key === "period" ? l.period_disc_pct : l.contract_disc_pct);
     const nowPct = p ? (key === "period" ? p.periodDiscPct : p.contractDiscPct) : 0;
     if (orderPct <= 0 && nowPct <= 0) continue; // no discount of this kind for this item
+    if (isFocReason(l.reason_code)) {
+      // FOC line: sold at price 0 on purpose, so no discount applies to it (the push writes none,
+      // same as the SAP client). A discount valid today is not "missing" here; one ON the line is wrong.
+      focRows++;
+      rows.push(orderPct > 0
+        ? { item: l.sap_item_code, name: l.item_name, order: r2(orderPct), until: `FOC (${l.reason_code}) — must have no ${label}`, _status: "fail" }
+        : { item: l.sap_item_code, name: l.item_name, order: 0, until: `FOC (${l.reason_code}) — price 0, ${label} not expected`, _status: "pass" });
+      continue;
+    }
     const st: CheckStatus = !p ? "error" : nowPct <= 0 ? "fail"
       : samePct(orderPct, nowPct) ? "pass" : orderPct > nowPct ? "fail" : "warn";
     const until = !p ? "not in portal catalog" : nowPct <= 0 ? "not valid today"
@@ -352,10 +362,12 @@ function pctCheck(key: "period" | "contract", sold: OrderLineRow[], pricing: Map
     rows.push({ item: l.sap_item_code, name: l.item_name, order: r2(orderPct), until, _status: st });
   }
   const status = worst(rows.map((r) => r._status ?? "pass"));
+  const checked = rows.length - focRows;
+  const focNote = focRows ? ` ${focRows} FOC line(s) carry no ${label} (price 0), as expected.` : "";
   return result(key, status,
     rows.length === 0 ? `No ${label} on this order, none expected.`
-      : status === "pass" ? `${rows.length} item(s) with ${label}, all matching the ${label} valid today.`
-      : `${rows.filter((r) => r._status === "fail").length} item(s) get MORE ${label} than valid today, ${rows.filter((r) => r._status === "warn").length} get less.`,
+      : status === "pass" ? (checked ? `${checked} item(s) with ${label}, all matching the ${label} valid today.${focNote}` : focNote.trim())
+      : `${rows.filter((r) => r._status === "fail").length} item(s) get MORE ${label} than valid today (or a FOC line carries one), ${rows.filter((r) => r._status === "warn").length} get less.`,
     [{ key: "item", label: "Item" }, { key: "name", label: "Name" }, { key: "order", label: "Setup %", align: "right" }, { key: "until", label: "Valid until" }],
     rows);
 }

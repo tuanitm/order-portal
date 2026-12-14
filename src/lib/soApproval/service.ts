@@ -22,6 +22,7 @@ import {
   getSoScopeFacts, getSoLinesForDisplay, searchSoHeaders, type SoDisplayLine, type SapApprovalRequest, type SoApprovalListRow,
 } from "@/lib/soApproval/sapApprovalRequests";
 import { checkSapTotalSafely, sapTotalMismatchMessage } from "@/lib/orderSapTotal";
+import { getOrderInvRemark } from "@/lib/orderInvRemark";
 
 /**
  * SO Approval (AR / Credit Control) — SAP's own Sales Order approval
@@ -665,6 +666,8 @@ export interface ApprovalDetail {
     warehouseCode: string | null;
     customerName: string | null; mstCode: string | null; cardCode: string; contactPhone: string | null;
     deliveryAddress: string | null; supervisorName: string | null; createdByStaff: string | null;
+    /** Portal "Invoice notes" (orders.inv_remark) — fallback when the SAP SO has no U_InvNotes. */
+    invRemark: string | null;
     creator: string | null;
     lines: SoDisplayLine[];
   };
@@ -747,11 +750,12 @@ export async function getApprovalDetail(session: AdminSession, docEntry: number,
   );
   if (po && req) await syncPortalStatus(po, liveStatus);
 
-  const [sap, arMap, lines, totalCheck] = await Promise.all([
+  const [sap, arMap, lines, totalCheck, invRemark] = await Promise.all([
     getSapSoHeaders([docEntry]).then((m) => m.get(docEntry) ?? null).catch(() => null),
     getArSummaries([facts.cardCode], true, brands).catch(() => null),
     getSoLinesForDisplay(docEntry),
     po && !po.sap_outdated_at ? checkSapTotalSafely(po.id) : Promise.resolve(null),
+    po ? getOrderInvRemark(po.id) : Promise.resolve(null),
   ]);
   const ar = arMap?.get(facts.cardCode) ?? null;
 
@@ -790,7 +794,7 @@ export async function getApprovalDetail(session: AdminSession, docEntry: number,
       createdAt: po?.created_at ?? sap?.docDate ?? "", warehouseCode: po?.warehouse_code ?? null,
       customerName: sap?.cardName ?? null, mstCode: po?.mst_code ?? ar?.taxCode ?? null, cardCode: facts.cardCode,
       contactPhone: po?.contact_phone ?? null, deliveryAddress: po?.delivery_address ?? null, supervisorName: po?.supervisor_name ?? null,
-      createdByStaff: po?.created_by ?? null, creator: facts.creator,
+      createdByStaff: po?.created_by ?? null, invRemark, creator: facts.creator,
       lines,
     },
     sap, ar: ar && { ...ar, agingRows: [] }, checks: cached.checks, checkedAt: new Date(cached.at).toISOString(),

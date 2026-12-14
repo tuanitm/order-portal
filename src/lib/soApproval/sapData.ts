@@ -24,6 +24,8 @@ export interface SapSoHeader {
   totalExclTax: number;          // DocTotal − VatSum
   discSum: number;
   comments: string | null;
+  /** U_InvNotes — "Notes (Invoice)", the portal's Invoice notes (orders.inv_remark). */
+  invNotes: string | null;
   docStatus: string | null;      // O / C
   cancelled: boolean;
   dataStatus: string | null;     // U_DataStatus: I = waiting, C = released
@@ -54,7 +56,7 @@ function mapHeader(r: Record<string, unknown>): SapSoHeader {
     cardCode: String(r.CardCode), cardName: str(r.CardName),
     docDate: str(r.DocDate), docDueDate: str(r.DocDueDate),
     totalInclTax: total, vatSum: vat, totalExclTax: total - vat, discSum: num(r.DiscSum),
-    comments: str(r.Comments), docStatus: str(r.DocStatus), cancelled: r.CANCELED === "Y",
+    comments: str(r.Comments), invNotes: str(r.U_InvNotes), docStatus: str(r.DocStatus), cancelled: r.CANCELED === "Y",
     dataStatus: str(r.U_DataStatus),
     billToCode: str(r.PayToCode), billTo: addressText(r.Address), shipToCode: str(r.ShipToCode), shipTo: addressText(r.Address2),
     phone: str(r.U_BPPhone),
@@ -68,7 +70,7 @@ export async function getSapSoHeaders(docEntries: number[]): Promise<Map<number,
   const s = getHanaSchema();
   const rows = await queryHana<Record<string, unknown>>(
     `SELECT "DocEntry", "DocNum", "U_DocNo", "CardCode", "CardName", "DocDate", "DocDueDate", "DocTotal", "VatSum",
-            "DiscSum", "Comments", "DocStatus", "CANCELED", "U_DataStatus",
+            "DiscSum", "Comments", "U_InvNotes", "DocStatus", "CANCELED", "U_DataStatus",
             "PayToCode", "Address", "ShipToCode", "Address2", "U_BPPhone"
        FROM "${s}"."ORDR" WHERE "DocEntry" IN (${ids.join(",")})`
   );

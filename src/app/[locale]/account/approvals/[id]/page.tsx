@@ -46,6 +46,8 @@ interface Detail {
     id: number; orderNumber: string; arStatus: "pending" | "approved" | "rejected" | null; createdAt: string; warehouseCode: string | null;
     customerName: string | null; mstCode: string | null; cardCode: string; contactPhone: string | null; deliveryAddress: string | null;
     supervisorName: string | null; createdByStaff: string | null;
+    /** Portal "Invoice notes" (orders.inv_remark) — shown when the SAP SO has no U_InvNotes. */
+    invRemark?: string | null;
     /** portal = pushed from the portal; sap = created in SAP (by `creator`). */
     source: "portal" | "sap"; docEntry: number; creator: string | null;
     lines: {
@@ -58,6 +60,7 @@ interface Detail {
   };
   sap: {
     docEntry: number; docNum: number; docNo: string | null; totalInclTax: number; vatSum: number; totalExclTax: number; comments: string | null;
+    invNotes?: string | null;
     docStatus: string | null; cancelled: boolean; dataStatus: string | null; docDate: string | null;
     billToCode: string | null; billTo: string | null; shipToCode: string | null; shipTo: string | null; phone: string | null;
   } | null;
@@ -600,13 +603,14 @@ It goes back to U_DataStatus I in SAP (not released) and waits for approval agai
                   {order.supervisorName ? ` · Supervisor ${order.supervisorName}` : ""}{order.createdByStaff ? ` · Created by ${order.createdByStaff}` : ""}
                 </div>
               </div>
-              {/* ── Order information: Bill to, Ship to, Phone, Remarks (from the SAP SO; portal values as fallback) ── */}
+              {/* ── Order information: Bill to, Ship to, Phone, Remarks, Invoice notes (from the SAP SO; portal values as fallback) ── */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.6rem 1.5rem", marginTop: "0.75rem", maxWidth: 900 }}>
                 {[
                   { k: "Bill to", code: sap?.billToCode, v: sap?.billTo },
                   { k: "Ship to", code: sap?.shipToCode, v: sap?.shipTo ?? order.deliveryAddress },
                   { k: "Phone", v: sap?.phone ?? order.contactPhone },
                   { k: "Remarks", v: sap?.comments },
+                  { k: "Invoice notes", v: sap?.invNotes ?? order.invRemark },
                 ].map((f) => (
                   <div key={f.k}>
                     <div style={label}>{f.k}</div>
