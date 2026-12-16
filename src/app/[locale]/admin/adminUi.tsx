@@ -62,7 +62,7 @@ export const ORDER_STATUS_LABELS: Record<string, string> = {
   delivered: "Delivered",
   rejected: "Rejected",
   completed: "Completed",
-  cancelled: "Cancelled by Customer",
+  cancelled: "Cancelled",
 };
 
 /**

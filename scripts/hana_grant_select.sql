@@ -51,10 +51,17 @@ GRANT SELECT ON "IMV"."OUOM" TO IMV_REPORT_RO;   -- units of measure (UomEntry, 
 GRANT SELECT ON "IMV"."OUGP" TO IMV_REPORT_RO;   -- UoM groups (UgpEntry, UgpCode, BaseUom)
 GRANT SELECT ON "IMV"."UGP1" TO IMV_REPORT_RO;   -- UoM group members (UgpEntry, UomEntry, BaseQty / AltQty)
 
+-- 6. Document change log (probed 2026-12-16: not readable). Who changed a Sales Order and when
+--    (e.g. who closed SOO261215005 / SOO261215016 without a Delivery) — the SAP client's Tools →
+--    Change Log reads these.
+GRANT SELECT ON "IMV"."ADOC" TO IMV_REPORT_RO;   -- document history: one row per saved version (UserSign, UpdateDate/TS, DocStatus, UDFs)
+GRANT SELECT ON "IMV"."ADO1" TO IMV_REPORT_RO;   -- document history lines
+
 /* Check afterwards (as IMV_REPORT_RO): each should return a row, not "insufficient privilege"
 SELECT TOP 1 * FROM "IMV"."OBBQ";
 SELECT TOP 1 * FROM "IMV"."ODRF";
 SELECT TOP 1 * FROM "IMV"."OUOM";
 SELECT TOP 1 * FROM "IMV"."OUGP";
 SELECT TOP 1 * FROM "IMV"."UGP1";
+SELECT TOP 1 * FROM "IMV"."ADOC";
 */

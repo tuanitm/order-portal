@@ -247,7 +247,7 @@
       "approved": "Confirmed",
       "rejected": "Rejected",
       "completed": "Completed",
-      "cancelled": "Cancelled by you"
+      "cancelled": "Cancelled"
     }
   },
   "admin": {

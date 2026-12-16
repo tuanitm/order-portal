@@ -3,14 +3,18 @@ import { getCompanyId } from "@/lib/config";
 import { getSapClient } from "@/lib/sap-b1/client";
 import { recordOrderStatus, notifyCustomerOfStatusChange } from "@/lib/orderHistory";
 import { refreshSapOrder } from "@/lib/sapOrderImport";
+import { queryHana, getHanaSchema } from "@/lib/hana/client";
 
 /**
- * Map SAP Sales Order DocStatus + Cancelled flag to the portal's orders.status ENUM.
+ * Map SAP Sales Order DocumentStatus + Cancelled flag to the portal's orders.status ENUM.
  *
- * SAP DocStatus values (Service Layer):
+ * SAP DocumentStatus values (Service Layer BoStatus):
  *   "bost_Open"       → Sales Order is open / approved in SAP
  *   "bost_Delivered"  → Delivery Note has been issued
- *   "bost_Closed"     → fully closed (all qty delivered + invoiced)
+ *   "bost_Close"      → closed (ORDR.DocStatus 'C'; "bost_Closed" is kept for the old spelling):
+ *                       "completed" when a line was copied to a Delivery / AR Invoice, else the SO was
+ *                       closed by hand with nothing delivered → "cancelled" (see soHasTargetDocument)
+ *   "bost_Paid"       → paid (invoices)
  * Cancelled = "tYES"  → order was cancelled in SAP
  */
 export function mapSapStatusToPortal(
@@ -19,10 +23,30 @@ export function mapSapStatusToPortal(
 ): string {
   if (cancelled === "tYES") return "cancelled";
   switch (docStatus) {
-    case "bost_Closed":    return "completed";
+    case "bost_Close":
+    case "bost_Closed":
+    case "bost_Paid":      return "completed";
     case "bost_Delivered": return "delivered";
     case "bost_Open":
     default:               return "approved";
+  }
+}
+
+/**
+ * Whether any line of the SAP Sales Order was copied to a target document (Delivery / AR Invoice):
+ * RDR1.TrgetEntry — the Service Layer's DocumentLines carry no target field. A closed SO with no
+ * target was closed by hand in SAP (nothing will ever be delivered on it), which the portal shows as
+ * "cancelled" (user's rule, 2026-12-16). null = HANA couldn't be read (the caller keeps "completed").
+ */
+export async function soHasTargetDocument(docEntry: number): Promise<boolean | null> {
+  try {
+    const [row] = await queryHana<{ N: number | string }>(
+      `SELECT COUNT(*) AS "N" FROM "${getHanaSchema()}"."RDR1" WHERE "DocEntry" = ${Number(docEntry)} AND "TrgetEntry" IS NOT NULL`
+    );
+    return Number(row?.N ?? 0) > 0;
+  } catch (e) {
+    console.warn(`[OrderStatusSync] SO ${docEntry}: target documents not read from HANA:`, e instanceof Error ? e.message : e);
+    return null;
   }
 }
 
@@ -78,7 +102,11 @@ export async function syncOneOrderStatusFromSap(orderId: number): Promise<{
   }
 
   const newSoNumber = sapOrder.U_DocNo || null;
-  const newPortalStatus = mapSapStatusToPortal(sapOrder.DocStatus, sapOrder.Cancelled);
+  let newPortalStatus = mapSapStatusToPortal(sapOrder.DocStatus, sapOrder.Cancelled);
+  // Closed in SAP without any Delivery / AR Invoice = closed by hand → cancelled, not completed.
+  if (newPortalStatus === "completed" && sapOrder.DocStatus !== "bost_Paid" && (await soHasTargetDocument(sapOrder.DocEntry)) === false) {
+    newPortalStatus = "cancelled";
+  }
   const changed =
     newSoNumber !== order.sap_so_number ||
     newPortalStatus !== order.status;

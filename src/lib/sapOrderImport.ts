@@ -62,10 +62,11 @@ export async function sapOrderSourceReady(): Promise<boolean> {
 type Head = Record<string, unknown>;
 type Line = Record<string, unknown>;
 
-/** Portal status of a SAP Sales Order (see the doc comment). */
+/** Portal status of a SAP Sales Order (see the doc comment). A closed SO with no line copied to a
+ *  Delivery / AR Invoice (Targeted 0) was closed by hand → "cancelled" (same rule as lib/orderStatusSync.ts). */
 function statusOf(h: Head): string {
   if (str(h.CANCELED) === "Y") return "cancelled";
-  if (str(h.DocStatus) === "C") return "completed";
+  if (str(h.DocStatus) === "C") return num(h.Targeted) > 0 ? "completed" : "cancelled";
   if (num(h.Copied) > 0) return "delivered";
   return "approved";
 }
@@ -81,7 +82,7 @@ function arStatusOf(h: Head): "pending" | "approved" | "rejected" | undefined {
 }
 
 const version = (h: Head) =>
-  `${day(h.UpdateDate) ?? ""}|${num(h.UpdateTS)}|${str(h.CANCELED) ?? ""}|${str(h.DocStatus) ?? ""}|${num(h.Copied)}|${num(h.WddCode)}${str(h.WddStatus) ?? ""}`.slice(0, 60);
+  `${day(h.UpdateDate) ?? ""}|${num(h.UpdateTS)}|${str(h.CANCELED) ?? ""}|${str(h.DocStatus) ?? ""}|${num(h.Copied)}|${num(h.Targeted)}|${num(h.WddCode)}${str(h.WddStatus) ?? ""}`.slice(0, 60);
 
 /** SAP CreateDate + CreateTS (HHMMSS / HHMM) → "YYYY-MM-DD HH:MM:SS" (SAP server time = VN). */
 function createdAt(h: Head): string | null {
@@ -98,6 +99,7 @@ const HEAD_COLS = (s: string) => `H."DocEntry", H."DocNum", H."U_DocNo", H."CANC
             H."PayToCode", H."ShipToCode", H."Address", H."Address2", H."U_CusSEL04", H."U_RelDocs",
             H."CreateDate", H."CreateTS", H."UpdateDate", H."UpdateTS", H."OwnerCode", U."USER_CODE" AS "Creator", E."Code" AS "OwnerExt",
             (SELECT COUNT(*) FROM ${s}."RDR1" C WHERE C."DocEntry" = H."DocEntry" AND (C."TargetType" <> -1 OR C."LineStatus" = 'C')) AS "Copied",
+            (SELECT COUNT(*) FROM ${s}."RDR1" T WHERE T."DocEntry" = H."DocEntry" AND T."TrgetEntry" IS NOT NULL) AS "Targeted",
             W."WddCode", W."Status" AS "WddStatus"`;
 const HEAD_FROM = (s: string) => `${s}."ORDR" H
        LEFT JOIN ${s}."OUSR" U ON U."USERID" = H."UserSign"

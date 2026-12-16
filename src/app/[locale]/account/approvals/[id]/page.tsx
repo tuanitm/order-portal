@@ -591,6 +591,7 @@ It goes back to U_DataStatus I in SAP (not released) and waits for approval agai
                 {statusBadge}
                 {sap && <Badge label={`SAP U_DataStatus ${sap.dataStatus ?? "?"}`} tone={sap.dataStatus === "C" ? "success" : "neutral"} />}
                 {sap?.cancelled && <Badge label="Cancelled in SAP" tone="error" />}
+                {sap && !sap.cancelled && sap.docStatus === "C" && <Badge label="Closed in SAP" tone="warning" title="DocStatus C — the Sales Order is closed in SAP (copied to a Delivery / Invoice, or closed by hand); approving changes nothing there" />}
               </div>
               <div style={{ fontSize: "0.8125rem", color: "var(--text-secondary, #64748B)", marginTop: 4 }}>
                 DocEntry <strong>{sap?.docEntry ?? order.docEntry}</strong> · DocNum {sap?.docNum ?? "—"}

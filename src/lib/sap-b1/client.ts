@@ -1272,7 +1272,11 @@ export class SapB1Client {
     Cancelled: string | null;
   } | null> {
     await this.ensureSession();
-    type Row = { DocEntry: number; DocNum: number; U_DocNo: string | null; DocStatus: string | null; Cancelled: string | null; };
+    // Service Layer names the status DocumentStatus (bost_Open / bost_Close / bost_Delivered / bost_Paid);
+    // callers get it as DocStatus. Until 2026-12-16 it was neither selected nor read, so every sync saw "open".
+    type Row = { DocEntry: number; DocNum: number; U_DocNo: string | null; DocumentStatus: string | null; Cancelled: string | null; };
+    const toStatus = (r: Row) => ({ DocEntry: r.DocEntry, DocNum: r.DocNum, U_DocNo: r.U_DocNo ?? null, DocStatus: r.DocumentStatus ?? null, Cancelled: r.Cancelled ?? null });
+    const SELECT = '$select=DocEntry,DocNum,U_DocNo,DocumentStatus,Cancelled';
 
     // ── Attempt 1: filter by U_RelDocs (portal order number) ──────────────
     if (orderNumber) {
@@ -1280,7 +1284,7 @@ export class SapB1Client {
         const filter = encodeURIComponent(`U_RelDocs eq ${toODataLiteral(orderNumber)}`);
         const listResult = await this.request<{ value: Row[] }>(
           'GET',
-          `/Orders?$filter=${filter}&$select=DocEntry,DocNum,U_DocNo,Cancelled&$orderby=DocEntry desc&$top=20`
+          `/Orders?$filter=${filter}&${SELECT}&$orderby=DocEntry desc&$top=20`
         );
         const rows = listResult?.value ?? [];
         if (rows.length) {
@@ -1294,7 +1298,7 @@ export class SapB1Client {
             console.warn(`[SAP] ${rows.length} SOs share U_RelDocs='${orderNumber}' (DocEntry ${rows.map((r) => r.DocEntry).join(', ')}) — using ${pick.DocEntry}`);
           }
           console.log(`[SAP] Found SO for ${orderNumber} via U_RelDocs (DocEntry=${pick.DocEntry})`);
-          return pick;
+          return toStatus(pick);
         }
         console.log(`[SAP] No SO found by U_RelDocs='${orderNumber}' yet`);
       } catch (error) {
@@ -1304,10 +1308,10 @@ export class SapB1Client {
 
     // ── Attempt 2: direct DocEntry lookup (legacy / fallback) ─────────────
     try {
-      const result = await this.request<Row>('GET', `/Orders(${docEntry})`);
+      const result = await this.request<Row>('GET', `/Orders(${docEntry})?${SELECT}`);
       if (result) {
         console.log(`[SAP] Found SO via DocEntry=${docEntry}`);
-        return result;
+        return toStatus(result);
       }
     } catch (error) {
       const status = (error as { httpStatus?: number })?.httpStatus;
