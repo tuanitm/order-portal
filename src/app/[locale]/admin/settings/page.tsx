@@ -72,6 +72,8 @@ export default function SettingsPage() {
   const [allowSellingExpired, setAllowSellingExpired] = useState(true);
   // "FOC customers": SAP customer codes, comma-separated.
   const [focCustomers, setFocCustomers] = useState("");
+  // "FOC fixed reason": "OTIC0101=302001, …" — every line of that customer's orders must carry that Reason.
+  const [focFixedReason, setFocFixedReason] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState("");
   // SAP sync groups (Master Data / Price List / Discount / Promotion / SO status), each on its own interval.
@@ -191,6 +193,7 @@ export default function SettingsPage() {
       // Not there before the migration = on (the default).
       setAllowSellingExpired(data.schedule.allow_selling_expired == null ? true : !!data.schedule.allow_selling_expired);
       setFocCustomers(data.schedule.foc_customers || "");
+      setFocFixedReason(data.schedule.foc_fixed_reason || "");
     }
     if (Array.isArray(data.groups)) setGroups(data.groups);
     setGroupTableReady(data.groupTableReady !== false);
@@ -208,12 +211,12 @@ export default function SettingsPage() {
       const res = await fetch("/api/admin/settings/sync-schedule", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isEnabled, intervalHours, postSoMode, soApprovalFromDate: soApprovalFromDate || null, allowBackDate, allowSellingExpired, focCustomers }),
+        body: JSON.stringify({ isEnabled, intervalHours, postSoMode, soApprovalFromDate: soApprovalFromDate || null, allowBackDate, allowSellingExpired, focCustomers, focFixedReason }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save");
       setSchedule(data.schedule);
-      if (data.schedule) setFocCustomers(data.schedule.foc_customers || "");
+      if (data.schedule) { setFocCustomers(data.schedule.foc_customers || ""); setFocFixedReason(data.schedule.foc_fixed_reason || ""); }
       setMessage("Saved.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Failed to save");
@@ -397,6 +400,16 @@ export default function SettingsPage() {
                     SAP customer codes separated by &quot;,&quot;. Only these customers can get a FOC order (the &quot;FOC&quot; tick: every line free — Base Price,
                     Unit Price and FOC Price 0) and Reason / FOC Price / FOC Total lines (create and edit order — Admin and Sales portal); other customers
                     can&apos;t. Empty = no FOC customers. Saved with the settings below.
+                  </span>
+                </label>
+                <label style={{ display: "block", marginTop: "0.875rem" }}>
+                  <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--text-primary, #0F172A)" }}>FOC fixed reason</span>
+                  <input type="text" value={focFixedReason} onChange={(e) => setFocFixedReason(e.target.value)}
+                    placeholder="e.g. OTIC0101=302001"
+                    style={{ display: "block", width: "100%", maxWidth: 640, boxSizing: "border-box", marginTop: 4, padding: "0.4rem 0.6rem", border: "1px solid var(--color-gray-200, #E2E8F0)", borderRadius: 6, fontSize: "0.8125rem" }} />
+                  <span style={{ display: "block", fontSize: "0.75rem", color: "var(--text-secondary, #64748B)", marginTop: 4 }}>
+                    &quot;CUSTOMER=REASON&quot; pairs separated by &quot;,&quot; (no reason = 302001). SAP refuses these customers&apos; Sales Orders unless every line carries that Reason
+                    (SAP rule 131001709 &quot;[Reason] must be &apos;302001-FOC&apos; for this order&quot;), so the portal sets it on every line of their orders and refuses any other. Saved with the settings below.
                   </span>
                 </label>
               </div>

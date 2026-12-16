@@ -429,11 +429,12 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
 
   // Line Reason list (SAP "@MDM_GE_REASON") — loaded once; `ready` = the DB columns exist.
   // canEdit: only Sales and Admin users set Reason / FOC; others see them read-only.
-  const [reasons, setReasons] = useState<{ list: Reason[]; ready: boolean; canEdit: boolean; focCustomers: string[]; error?: string }>({ list: [], ready: false, canEdit: false, focCustomers: [] });
+  // fixedReasons: Settings → FOC fixed reason — { OTIC0101: "302001" }: every line of that customer's orders must carry that Reason (SAP rule 131001709).
+  const [reasons, setReasons] = useState<{ list: Reason[]; ready: boolean; canEdit: boolean; focCustomers: string[]; fixedReasons: Record<string, string>; error?: string }>({ list: [], ready: false, canEdit: false, focCustomers: [], fixedReasons: {} });
   useEffect(() => {
     fetch("/api/admin/orders/create/reasons").then((r) => r.json())
-      .then((d) => setReasons({ list: d.reasons || [], ready: !!d.ready, canEdit: !!d.canEdit, focCustomers: d.focCustomers || [], error: d.error }))
-      .catch(() => setReasons({ list: [], ready: false, canEdit: false, focCustomers: [], error: "Could not load the Reason list" }));
+      .then((d) => setReasons({ list: d.reasons || [], ready: !!d.ready, canEdit: !!d.canEdit, focCustomers: d.focCustomers || [], fixedReasons: d.fixedReasons || {}, error: d.error }))
+      .catch(() => setReasons({ list: [], ready: false, canEdit: false, focCustomers: [], fixedReasons: {}, error: "Could not load the Reason list" }));
   }, []);
   const reasonLocked = !reasons.canEdit ? "Only Sales and Admin users can set the Reason / FOC" : null;
   /**
@@ -961,6 +962,13 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
   // Reason / FOC columns: on a FOC order (the "FOC" tick), or an order that already has reason lines.
   // The tick itself: only for Settings → FOC customers (an existing FOC order keeps it even if the customer left the list).
   const isFocCust = !!c && reasons.focCustomers.includes(c.sap_card_code.toUpperCase());
+  // SAP requires this Reason on every line of this customer's orders (Settings → FOC fixed reason): set it, don't ask.
+  const fixedReason = c ? reasons.fixedReasons[c.sap_card_code.toUpperCase()] ?? null : null;
+  const fixedReasonName = fixedReason ? reasons.list.find((r) => r.code === fixedReason)?.name ?? "" : "";
+  useEffect(() => {
+    if (!fixedReason || !lines.some((l) => l.reasonCode !== fixedReason)) return;
+    setLines((prev) => prev.map((l) => (l.reasonCode === fixedReason ? l : { ...l, reasonCode: fixedReason, focPrice: null, focTotal: null })));
+  }, [fixedReason, lines]);
   const hasReasonLines = lines.some((l) => l.reasonCode);
   const showFoc = focMode || hasReasonLines;
   const canTickFoc = !!c && (isFocCust || focMode) && !reasonLocked;
@@ -1276,6 +1284,11 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                   onChange={(e) => toggleFoc(e.target.checked)} />
                 FOC
               </label>
+              {fixedReason && c && (
+                <span style={{ ...hint, marginTop: 0, color: "#92400E" }} title="Settings → FOC fixed reason (SAP rule 131001709)">
+                  SAP requires Reason {fixedReason}{fixedReasonName ? ` - ${fixedReasonName}` : ""} on every line for {c.sap_card_code} — set automatically.
+                </span>
+              )}
             </div>
 
             {/* ── Lines ── */}
@@ -1361,7 +1374,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <select
                               value={line.reasonCode ?? ""}
                               onChange={(e) => setReason(line.uid, e.target.value)}
-                              disabled={!reasons.ready || reasons.list.length === 0 || !!reasonLocked}
+                              disabled={!reasons.ready || reasons.list.length === 0 || !!reasonLocked || !!fixedReason}
                               aria-label="Reason"
                               style={{ ...styles.input, gridColumn: "1 / -1", width: "100%", boxSizing: "border-box" }}
                             >
@@ -1506,7 +1519,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                               <select
                                 value={line.reasonCode ?? ""}
                                 onChange={(e) => setReason(line.uid, e.target.value)}
-                                disabled={!reasons.ready || reasons.list.length === 0 || !!reasonLocked}
+                                disabled={!reasons.ready || reasons.list.length === 0 || !!reasonLocked || !!fixedReason}
                                 title={reasons.error || (!reasons.ready ? "Needs a database update first: node scripts/migrate_order_line_reason.mjs --apply"
                                   : reasonLocked ? `${reasonLocked}${line.reasonCode ? ` — ${line.reasonCode} ${reasons.list.find((r) => r.code === line.reasonCode)?.name ?? ""}` : ""}`
                                     : line.reasonCode ? `${line.reasonCode} — ${reasons.list.find((r) => r.code === line.reasonCode)?.name ?? ""}` : "No reason")}

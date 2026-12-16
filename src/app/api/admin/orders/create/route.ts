@@ -19,7 +19,7 @@ import {
   lineRequestKey,
   type SelfCreateLineRequest,
 } from "@/lib/adminOrderCreate";
-import { checkLineReasons, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError } from "@/lib/orderReasons";
+import { checkLineReasons, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError, fixedReasonProblems } from "@/lib/orderReasons";
 import { orderFocReady, setOrderFoc, FOC_ORDER_MIGRATION_HINT } from "@/lib/orderFoc";
 
 const MAX_LINES = 300;
@@ -107,6 +107,11 @@ async function POSTHandler(request: NextRequest) {
   }
   if (!customer.is_enabled) {
     return NextResponse.json({ error: `${customer.sap_card_code} is blocked (SAP Customers → Enable) — no orders can be created for it` }, { status: 403 });
+  }
+  // Settings → FOC fixed reason: SAP refuses this customer's order unless every line carries that Reason (rule 131001709).
+  {
+    const fixedProblems = await fixedReasonProblems(customer.sap_card_code, lines.map((l, i) => ({ ...l, sapItemCode: codes[i] })));
+    if (fixedProblems.length) return NextResponse.json({ error: "Some lines can't be ordered", problems: fixedProblems }, { status: 400 });
   }
 
   const warehouses = await getOrderWarehouses(session);

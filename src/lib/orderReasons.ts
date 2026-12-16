@@ -52,6 +52,51 @@ export async function isFocCustomer(cardCode: string | null | undefined): Promis
 }
 export const focCustomerError = (cardCode: string) =>
   `${cardCode} is not a FOC customer — Reason / FOC lines are only for the customers in Settings → FOC customers`;
+
+/**
+ * Settings → "FOC fixed reason" (sync_schedule_settings.foc_fixed_reason, scripts/migrate_order_foc.mjs):
+ * "OTIC0101=302001, XXXX" — customers whose EVERY Sales Order line must carry that Reason
+ * (no code after "=" → 302001). Mirrors SAP's own rule 131001709 "[Reason] must be
+ * '302001-FOC' for this order", which the Service Layer only reports at push time —
+ * the portal sets the Reason on every line of such an order and refuses any other.
+ */
+export const DEFAULT_FIXED_FOC_REASON = "302001";
+export function parseFocFixedReasons(v: string | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of String(v ?? "").split(",")) {
+    const [code, reason] = part.split("=").map((x) => x.trim());
+    if (!code) continue;
+    out[code.toUpperCase()] = (reason || DEFAULT_FIXED_FOC_REASON).trim();
+  }
+  return out;
+}
+export const formatFocFixedReasons = (m: Record<string, string>) =>
+  Object.entries(m).map(([c, r]) => `${c}=${r}`).join(", ") || null;
+export async function getFocFixedReasons(): Promise<Record<string, string>> {
+  try {
+    const row = await queryOne<{ foc_fixed_reason: string | null }>(
+      `SELECT foc_fixed_reason FROM sync_schedule_settings WHERE company_id = ?`, [getCompanyId()]
+    );
+    return parseFocFixedReasons(row?.foc_fixed_reason);
+  } catch {
+    return {};
+  }
+}
+/** The Reason every line of this customer's orders must carry, or null. */
+export async function fixedFocReasonOf(cardCode: string | null | undefined): Promise<string | null> {
+  if (!cardCode) return null;
+  return (await getFocFixedReasons())[cardCode.trim().toUpperCase()] ?? null;
+}
+/** Lines (bought items) whose Reason isn't the customer's fixed one — one problem per line (empty = fine). */
+export async function fixedReasonProblems(cardCode: string | null | undefined, lines: { sapItemCode: string; reasonCode?: string | null }[]): Promise<string[]> {
+  const fixed = await fixedFocReasonOf(cardCode);
+  if (!fixed) return [];
+  const bad = lines.filter((l) => (l.reasonCode ?? "") !== fixed);
+  if (!bad.length) return [];
+  const name = await getOrderReasons().then((rs) => rs.find((r) => r.code === fixed)?.name ?? "").catch(() => "");
+  const label = name ? `${fixed}-${name}` : fixed;
+  return bad.map((l) => `${l.sapItemCode}: Reason must be '${label}' — SAP requires it on every line for ${cardCode} (Settings → FOC fixed reason)`);
+}
 export function canEnterOrderReasons(session: { kind: string }): boolean {
   return session.kind === "sales" || session.kind === "admin";
 }

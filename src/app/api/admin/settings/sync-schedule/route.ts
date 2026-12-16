@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseFocCustomers } from "@/lib/orderReasons";
+import { parseFocCustomers, parseFocFixedReasons, formatFocFixedReasons, getOrderReasons } from "@/lib/orderReasons";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { queryOne, query } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
@@ -23,6 +23,8 @@ interface SyncScheduleRow {
   allow_selling_expired?: number;
   /** "FOC customers" — comma-separated SAP customer codes (scripts/migrate_order_line_reason.mjs). */
   foc_customers?: string | null;
+  /** "FOC fixed reason" — "OTIC0101=302001, …" (scripts/migrate_order_foc.mjs). */
+  foc_fixed_reason?: string | null;
   last_run_at: string | null;
   last_run_status: "success" | "partial" | "failed" | null;
   last_run_summary: string | null;
@@ -47,7 +49,7 @@ async function PATCHHandler(request: NextRequest) {
   if (guard.response) return guard.response;
 
   const body = await request.json();
-  const { isEnabled, intervalHours, postSoMode, soApprovalRequired, soApprovalFromDate, allowBackDate, allowSellingExpired, focCustomers, groups } = body;
+  const { isEnabled, intervalHours, postSoMode, soApprovalRequired, soApprovalFromDate, allowBackDate, allowSellingExpired, focCustomers, focFixedReason, groups } = body;
 
   // Per-group sync schedule: [{ key, isEnabled, intervalHours }]
   if (groups !== undefined) {
@@ -141,6 +143,31 @@ async function PATCHHandler(request: NextRequest) {
         [codes.map((c) => known.get(c)!).join(", ") || null, companyId]);
     } catch {
       return NextResponse.json({ error: "\"FOC customers\" needs a database update first: node scripts/migrate_order_line_reason.mjs --apply" }, { status: 409 });
+    }
+  }
+  // "FOC fixed reason": "CUSTOMER=REASON, …" — every line of that customer's orders must carry that Reason (SAP rule 131001709).
+  if (typeof focFixedReason === "string") {
+    const map = parseFocFixedReasons(focFixedReason);
+    const codes = Object.keys(map);
+    const found = codes.length
+      ? await query<{ sap_card_code: string }[]>(
+          `SELECT sap_card_code FROM customers WHERE company_id = ? AND sap_card_code IN (${codes.map(() => "?").join(",")})`, [companyId, ...codes])
+      : [];
+    const known = new Map(found.map((r) => [r.sap_card_code.toUpperCase(), r.sap_card_code]));
+    const unknown = codes.filter((c) => !known.has(c));
+    if (unknown.length) {
+      return NextResponse.json({ error: `FOC fixed reason: not a synced SAP customer — ${unknown.join(", ")}` }, { status: 400 });
+    }
+    const reasonCodes = await getOrderReasons().then((rs) => new Set(rs.map((r) => r.code))).catch(() => null);
+    const badReason = reasonCodes ? Object.values(map).filter((r) => !reasonCodes.has(r)) : [];
+    if (badReason.length) {
+      return NextResponse.json({ error: `FOC fixed reason: not in SAP's reason list (@MDM_GE_REASON) — ${[...new Set(badReason)].join(", ")}` }, { status: 400 });
+    }
+    try {
+      await query(`UPDATE sync_schedule_settings SET foc_fixed_reason = ? WHERE company_id = ?`,
+        [formatFocFixedReasons(Object.fromEntries(codes.map((c) => [known.get(c)!, map[c]]))), companyId]);
+    } catch {
+      return NextResponse.json({ error: "\"FOC fixed reason\" needs a database update first: node scripts/migrate_order_foc.mjs --apply" }, { status: 409 });
     }
   }
   // Legacy flag — no longer changes the push (SAP's approval procedure decides).

@@ -44,7 +44,17 @@ GRANT SELECT ON "IMV"."OOAT" TO IMV_REPORT_RO;   -- blanket agreements
 GRANT SELECT ON "IMV"."OAT1" TO IMV_REPORT_RO;   -- blanket agreement lines
 GRANT SELECT ON "IMV"."OAT2" TO IMV_REPORT_RO;   -- blanket agreement periods (used by query Q688)
 
+-- 5. Units of measure (probed 2026-12-16: not readable). The SAP push reads OITM.SUoMEntry /
+--    IUoMEntry to send a UoM for items with no default Sales UoM (SAP error 1470000315
+--    "specify a UoM code"); these three let the portal show the UoM names / group members too.
+GRANT SELECT ON "IMV"."OUOM" TO IMV_REPORT_RO;   -- units of measure (UomEntry, UomCode, UomName)
+GRANT SELECT ON "IMV"."OUGP" TO IMV_REPORT_RO;   -- UoM groups (UgpEntry, UgpCode, BaseUom)
+GRANT SELECT ON "IMV"."UGP1" TO IMV_REPORT_RO;   -- UoM group members (UgpEntry, UomEntry, BaseQty / AltQty)
+
 /* Check afterwards (as IMV_REPORT_RO): each should return a row, not "insufficient privilege"
 SELECT TOP 1 * FROM "IMV"."OBBQ";
 SELECT TOP 1 * FROM "IMV"."ODRF";
+SELECT TOP 1 * FROM "IMV"."OUOM";
+SELECT TOP 1 * FROM "IMV"."OUGP";
+SELECT TOP 1 * FROM "IMV"."UGP1";
 */

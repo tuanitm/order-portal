@@ -897,6 +897,9 @@ async function POSTHandler(
       UnitPrice: price.unitPrice,
       DiscountPercent: price.discountPercent,
       WarehouseCode: warehouseCode,
+      // Only for an item whose SAP master has no default Sales UoM (see uomEntryByItem) — SAP
+      // can't default the line's UoM then and refuses it (1470000315 "specify a UoM code").
+      UoMEntry: uomEntryByItem.get(l.sap_item_code),
       ShipDate: vnToday,
       // Distribution Rule dimension 1 (Brand) — from the item itself.
       CostingCode: l.brand_code || undefined,
@@ -1025,6 +1028,7 @@ async function POSTHandler(
     return {
       ItemCode: l.sap_item_code,
       Quantity: l.confirm_qty,
+      UoMEntry: uomEntryByItem.get(l.sap_item_code),
       UnitPrice: 0,
       WarehouseCode: warehouseCode,
       ShipDate: vnToday,
@@ -1128,6 +1132,25 @@ async function POSTHandler(
     freshLine.set("item", { ...pm, U_Reason: null, U_FOCPrice: 0, U_FOCLineTotal: 0 });
     freshLine.set("discount", itemOnly);
     freshLine.set("gift", { ...pm, U_Reason: null, U_FOCPrice: null, U_FOCLineTotal: null, U_PM_BaseLine: null, U_SortField: null, U_PM_Type: "31" });
+  }
+  // Items with NO default Sales UoM in SAP (OITM.SUoMEntry empty — e.g. A21161102/3, 10 items on
+  // 2026-12-16): SAP can't default the line's UoM and refuses the document with 1470000315
+  // "specify a UoM code". The SAP client makes the user pick one; existing SOs for these items
+  // carry the inventory UoM (UomEntry = OITM.IUoMEntry, "PCS"), so that is what the push sends.
+  // Items with a default Sales UoM send nothing — SAP defaults it exactly as before.
+  const uomEntryByItem = new Map<string, number>();
+  {
+    const codes = [...new Set(allLines.map((l) => l.sap_item_code))];
+    try {
+      const rows = await queryHana<{ ItemCode: string; SUoMEntry: number | null; IUoMEntry: number | null }>(
+        `SELECT "ItemCode", "SUoMEntry", "IUoMEntry" FROM "${getHanaSchema()}"."OITM" WHERE "ItemCode" IN (${codes.map((c) => `'${c.replace(/'/g, "''")}'`).join(", ")})`);
+      for (const r of rows) {
+        if ((r.SUoMEntry === null || r.SUoMEntry === undefined) && r.IUoMEntry) uomEntryByItem.set(r.ItemCode, Number(r.IUoMEntry));
+      }
+      if (uomEntryByItem.size) console.info(`[Admin] order ${orderNumber}: no default Sales UoM in SAP, sending the inventory UoM — ${[...uomEntryByItem.keys()].join(", ")}`);
+    } catch (e) {
+      console.warn(`[Admin] order ${orderNumber}: item UoM defaults not read (SAP decides the UoM):`, e instanceof Error ? e.message : e);
+    }
   }
   // Foreign description (OITM.FrgnName) — SAP fills it only when a line is added, so an
   // update sends it for every line (the portal has no English names of its own).

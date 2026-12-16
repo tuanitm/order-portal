@@ -9,7 +9,7 @@ import type { ProductWithPricing } from "@/types/product";
 import { getAllowedBrandCodes } from "@/lib/adminScope";
 import { openSalesOrderOf, committedBySalesOrder } from "@/lib/orderSapUpdate";
 import { buildOrderLines, priceItemsForCustomer, getOrderWarehouses, lineRequestKey, type SelfCreateCustomerRow, type SelfCreateLineRequest } from "@/lib/adminOrderCreate";
-import { checkLineReasons, orderLineReasonReady, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError } from "@/lib/orderReasons";
+import { checkLineReasons, orderLineReasonReady, canEnterOrderReasons, REASON_INPUT_ERROR, isFocCustomer, focCustomerError, fixedReasonProblems } from "@/lib/orderReasons";
 import { orderFocReady, FOC_ORDER_MIGRATION_HINT } from "@/lib/orderFoc";
 import { roundOrderLines, orderTotalsOf, insertOrderLines } from "@/lib/orderCreate";
 import { getBasePriceListNum } from "@/lib/sap-b1/sync";
@@ -338,6 +338,8 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
   } catch {
     throw new OrderEditError("Could not read SAP's reason list (@MDM_GE_REASON) — try again", 502);
   }
+  // Settings → FOC fixed reason: SAP refuses this customer's order unless every line carries that Reason (rule 131001709).
+  problems.push(...(await fixedReasonProblems(order.sap_card_code, requested)));
   const built = buildOrderLines(products, requested.filter((l) => !otherBrand.has(l.sapItemCode.toUpperCase())), { foc });
   problems.push(...built.problems);
   if (problems.length) throw new OrderEditError("Some lines can't be saved", 400, problems);

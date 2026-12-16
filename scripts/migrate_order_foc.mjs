@@ -3,8 +3,11 @@
  *  - is_foc TINYINT(1) NOT NULL DEFAULT 0 — the "FOC" tick on the Admin / Sales create-order
  *    dialog (Settings → FOC customers only): every line free (Base Price / Unit Price / FOC
  *    Price 0, no discount, promotion or gift), like SAP SO SOO261027032.
+ * Plus Settings → "FOC fixed reason": sync_schedule_settings.foc_fixed_reason TEXT NULL —
+ *   "OTIC0101=302001, …": customers whose every SO line must carry that Reason (SAP rule
+ *   131001709 "[Reason] must be '302001-FOC' for this order").
  *
- * Only adds a column (safe for ADS, which shares the database). Dry run by default:
+ * Only adds columns (safe for ADS, which shares the database). Dry run by default:
  *   node scripts/migrate_order_foc.mjs          # plan
  *   node scripts/migrate_order_foc.mjs --apply  # apply
  */
@@ -43,6 +46,7 @@ async function hasColumn(table, column) {
 
 const steps = [
   ["orders", "is_foc", "ALTER TABLE orders ADD COLUMN is_foc TINYINT(1) NOT NULL DEFAULT 0"],
+  ["sync_schedule_settings", "foc_fixed_reason", "ALTER TABLE sync_schedule_settings ADD COLUMN foc_fixed_reason TEXT NULL"],
 ];
 for (const [table, column, ddl] of steps) {
   if (await hasColumn(table, column)) {
@@ -51,5 +55,16 @@ for (const [table, column, ddl] of steps) {
   }
   console.log(`  ${ddl}`);
   if (APPLY) await db.query(ddl);
+}
+// Seed: OTIC0101 is the customer SAP's rule 131001709 applies to today (every 2026 line is 302001-FOC).
+const SEED = "OTIC0101=302001";
+if (await hasColumn("sync_schedule_settings", "foc_fixed_reason")) {
+  const [[cur]] = await db.query(`SELECT foc_fixed_reason FROM sync_schedule_settings LIMIT 1`);
+  if (!cur || !cur.foc_fixed_reason) {
+    console.log(`  UPDATE sync_schedule_settings SET foc_fixed_reason = '${SEED}' WHERE foc_fixed_reason IS NULL`);
+    if (APPLY) await db.query(`UPDATE sync_schedule_settings SET foc_fixed_reason = ? WHERE foc_fixed_reason IS NULL`, [SEED]);
+  }
+} else if (!APPLY) {
+  console.log(`  UPDATE sync_schedule_settings SET foc_fixed_reason = '${SEED}' WHERE foc_fixed_reason IS NULL  (after the column is added)`);
 }
 await db.end();
