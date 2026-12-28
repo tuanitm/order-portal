@@ -68,8 +68,9 @@ export interface PromotionOption { code: string | null; name: string | null; pct
 /**
  * The percent-discount program a line of `qty` gets. Programs without a minimum keep their order
  * (index 0 = today's default); a minimum-quantity program the line reaches replaces that default
- * automatically. A program the user picked is kept while it applies — except the plain default,
- * which counts as "automatic" so the line still moves up to a quantity program at its minimum.
+ * automatically. A program the user picked is kept at any quantity while it applies (a plain
+ * program always does; a minimum-quantity program only once the line reaches its minimum) — so a
+ * customer who picks a plain program keeps it even when a quantity program would otherwise win.
  */
 export function promoForQty<T extends PromotionOption>(options: T[], qty: number | ((o: T) => number), picked?: string | null): T | undefined {
   const qtyOf = typeof qty === "function" ? qty : () => qty;
@@ -78,7 +79,7 @@ export function promoForQty<T extends PromotionOption>(options: T[], qty: number
   const auto = options.find((o) => !!o.minQty && fits(o)) ?? plainDefault;
   if (picked) {
     const p = options.find((o) => o.code === picked);
-    if (p && fits(p) && p !== plainDefault) return p;
+    if (p && fits(p)) return p;
   }
   return auto;
 }
