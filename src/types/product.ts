@@ -66,22 +66,21 @@ export interface GiveawayOption extends GiftRule { extra?: GiftRule }
 export interface PromotionOption { code: string | null; name: string | null; pct: number; validTo?: string | null; priority?: number | null; minQty?: number | null; /** What minQty counts — see qtyKeyOf. */ qtyKey?: string | null }
 
 /**
- * The percent-discount program a line of `qty` gets. Programs without a minimum keep their order
- * (index 0 = today's default); a minimum-quantity program the line reaches replaces that default
- * automatically. A program the user picked is kept at any quantity while it applies (a plain
- * program always does; a minimum-quantity program only once the line reaches its minimum) — so a
- * customer who picks a plain program keeps it even when a quantity program would otherwise win.
+ * The percent-discount program a line of `qty` gets. Automatically: the highest % among the
+ * programs that match the line's quantity (a minimum-quantity program matches once the line
+ * reaches its minimum; a plain program always matches). Ties keep the options' order (program
+ * priority, then specificity). A program the user picked is kept at any quantity while it matches.
  */
 export function promoForQty<T extends PromotionOption>(options: T[], qty: number | ((o: T) => number), picked?: string | null): T | undefined {
   const qtyOf = typeof qty === "function" ? qty : () => qty;
   const fits = (o: T) => !o.minQty || qtyOf(o) >= o.minQty;
-  const plainDefault = options.find((o) => !o.minQty);
-  const auto = options.find((o) => !!o.minQty && fits(o)) ?? plainDefault;
   if (picked) {
     const p = options.find((o) => o.code === picked);
     if (p && fits(p)) return p;
   }
-  return auto;
+  const plainDefault = options.find((o) => !o.minQty);
+  const auto = options.reduce<T | undefined>((best, o) => (fits(o) && (!best || Number(o.pct) > Number(best.pct)) ? o : best), undefined);
+  return auto ?? plainDefault;
 }
 
 /**
