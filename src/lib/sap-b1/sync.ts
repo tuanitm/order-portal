@@ -1023,8 +1023,9 @@ export async function syncSapCustomers(): Promise<{ customersSynced: number }> {
         for (const a of c.BPAddresses ?? []) {
           const type = a.AddressType === "bo_BillTo" ? "bill_to" : a.AddressType === "bo_ShipTo" ? "ship_to" : null;
           if (!type || !a.AddressName) continue;
-          const fullAddress = [a.BuildingFloorRoom, a.Street, a.Block, a.City, a.County, a.State]
-            .map((part) => part?.trim()).filter(Boolean).join(", ");
+          // U_BPAddress holds the whole address; Street is cut at 100 characters in SAP, so it is only the fallback.
+          const fullAddress = (a.U_BPAddress?.trim() || [a.BuildingFloorRoom, a.Street, a.Block, a.City, a.County, a.State, a.ZipCode, a.Country]
+            .map((part) => part?.trim()).filter(Boolean).join(", "));
           await conn.execute(
             `INSERT INTO customer_addresses (company_id, sap_card_code, address_type, address_name, full_address, last_synced)
              VALUES (?, ?, ?, ?, ?, NOW())

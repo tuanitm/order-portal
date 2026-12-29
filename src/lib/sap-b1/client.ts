@@ -68,6 +68,8 @@ export interface SapBpAddress {
   State?: string | null;
   ZipCode?: string | null;
   Country?: string | null;
+  /** The full address text (UDF on the address row). SAP's Street field holds only its first 100 characters. */
+  U_BPAddress?: string | null;
 }
 
 /** One row of SAP user table U_MDM_CD_SEL04 — the Sales Supervisor value list. */
@@ -430,6 +432,8 @@ export interface CreateBusinessPartnerPayload {
     AddressType: 'bo_BillTo' | 'bo_ShipTo';
     Street: string;
     City?: string;
+    /** Full address text (see SapBpAddress.U_BPAddress). */
+    U_BPAddress?: string | null;
   }[];
   ContactEmployees: {
     Name: string;
