@@ -577,11 +577,16 @@ async function readRebates(cardCode: string, only: number[] | undefined, exceptD
 export interface ArListFilters { status?: string; search?: string; waiting?: boolean; from?: string; to?: string; brand?: string; /** "User" filter: admin_users.id — invoices this user created or posted. */ staff?: number | null }
 
 /**
- * AR Invoice list "User" dropdown: active staff users (not customers), grouped by role on screen.
- * Every role except System Admin only sees users of its own role kind (same rule as the Orders list).
+ * AR Invoice "User" filter scope: System Admin and Accountant see users of every role; an Admin or
+ * Sales role sees only users of its own role kind (null = every role).
  */
+function arStaffKindScope(session: AdminSession): string | null {
+  return session.isSuperAdmin || session.kind === "account" ? null : session.kind;
+}
+
+/** AR Invoice list "User" dropdown: active staff users (not customers), grouped by role on screen. */
 async function arStaffUsers(session: AdminSession): Promise<{ id: number; label: string; role: string; kind: string }[]> {
-  const kind = session.isSuperAdmin ? null : session.kind;
+  const kind = arStaffKindScope(session);
   const users = await query<{ id: number; userid: string | null; full_name: string | null; email: string | null; kind: string; role_name: string }[]>(
     `SELECT a.id, a.userid, a.full_name, a.email, r.kind, r.name AS role_name
        FROM admin_users a
@@ -644,13 +649,14 @@ export async function listArInvoices(session: AdminSession, f: ArListFilters) {
   if (f.to && DATE_RE.test(f.to)) { where.push("d.doc_date <= ?"); params.push(f.to); }
   if (f.brand?.trim()) { where.push("d.brand_code = ?"); params.push(f.brand.trim()); }
   if (f.staff) {
-    // Non-System-Admin roles may only pick users of their own role kind (same rule as the Orders list).
-    if (!session.isSuperAdmin) {
+    // Admin / Sales roles may only pick users of their own role kind (see arStaffKindScope).
+    const kindScope = arStaffKindScope(session);
+    if (kindScope) {
       const picked = await queryOne<{ kind: string }>(
         `SELECT r.kind FROM admin_users a JOIN admin_roles r ON r.id = a.role_id AND r.company_id = a.company_id WHERE a.company_id = ? AND a.id = ?`,
         [companyId, f.staff]
       );
-      if (picked?.kind !== session.kind) throw new ArError("You can only filter by users of your own role level", 403);
+      if (picked?.kind !== kindScope) throw new ArError("You can only filter by users of your own role level", 403);
     }
     where.push("(d.created_by = ? OR d.posted_by = ?)");
     params.push(f.staff, f.staff);
