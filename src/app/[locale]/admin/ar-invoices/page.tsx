@@ -21,12 +21,14 @@ interface Row {
 
 export default function ArInvoicesPage() {
   const base = useStaffBase();
-  const blank = { brand: "", search: "", status: "all", from: "", to: "", waiting: false };
+  // staff: admin_users.id as a string — "" = All (created or posted by any user within your scope).
+  const blank = { brand: "", staff: "", search: "", status: "all", from: "", to: "", waiting: false };
   const [f, setF] = useState(blank);
   const [applied, setApplied] = useState(blank);
   const [rows, setRows] = useState<Row[]>([]);
   const [sapUser, setSapUser] = useState<string | null>(null);
   const [brands, setBrands] = useState<{ code: string; name: string | null }[]>([]);
+  const [staffUsers, setStaffUsers] = useState<{ id: number; label: string; role: string }[]>([]);
   const [waitingCount, setWaitingCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -38,6 +40,7 @@ export default function ArInvoicesPage() {
     try {
       const p = new URLSearchParams();
       if (q.brand) p.set("brand", q.brand);
+      if (q.staff) p.set("staff", q.staff);
       if (q.search) p.set("search", q.search);
       if (q.status !== "all") p.set("status", q.status);
       if (q.from) p.set("from", q.from);
@@ -49,6 +52,7 @@ export default function ArInvoicesPage() {
       setRows(json.rows);
       setSapUser(json.sapUser);
       setBrands(json.brands ?? []);
+      setStaffUsers(json.staffUsers ?? []);
       setWaitingCount(json.counts.waitingForMe);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load");
@@ -131,6 +135,15 @@ export default function ArInvoicesPage() {
 
         <form onSubmit={(e) => { e.preventDefault(); run(); }}
           style={{ ...styles.cardPadded, display: "flex", flexWrap: "wrap", gap: "0.6rem", alignItems: "center", padding: "0.875rem 1.25rem", marginBottom: "1rem" }}>
+          <select style={{ ...styles.input, cursor: "pointer" }} value={f.staff} onChange={(e) => run({ ...f, staff: e.target.value })}
+            title="User — AR Invoices this user created or posted (within your own data visibility)" aria-label="User">
+            <option value="">👤 User: All</option>
+            {Object.entries(staffUsers.reduce<Record<string, { id: number; label: string }[]>>((g, u) => { (g[u.role] ??= []).push(u); return g; }, {})).map(([role, list]) => (
+              <optgroup key={role} label={role}>
+                {list.map((u) => <option key={u.id} value={String(u.id)}>👤 {u.label}</option>)}
+              </optgroup>
+            ))}
+          </select>
           <select style={styles.input} value={f.brand} onChange={(e) => run({ ...f, brand: e.target.value })} title="Brand (U_ProdBrand)">
             <option value="">All brands</option>
             {brands.map((b) => <option key={b.code} value={b.code}>{b.code}{b.name ? ` – ${b.name}` : ""}</option>)}

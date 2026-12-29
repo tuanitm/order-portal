@@ -19,6 +19,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(await listArInvoices(guard.session, {
       status: sp.get("status") ?? undefined, search: sp.get("search") ?? undefined,
       from: sp.get("from") ?? undefined, to: sp.get("to") ?? undefined, waiting: sp.get("waiting") === "1", brand: sp.get("brand") ?? undefined,
+      staff: Number.parseInt(sp.get("staff") ?? "", 10) || null,
     }));
   } catch (error) {
     return arErrorResponse(error, "Failed to load AR Invoices");

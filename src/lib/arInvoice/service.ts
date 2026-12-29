@@ -574,7 +574,29 @@ async function readRebates(cardCode: string, only: number[] | undefined, exceptD
 
 // ── Read ───────────────────────────────────────────────────────────────
 
-export interface ArListFilters { status?: string; search?: string; waiting?: boolean; from?: string; to?: string; brand?: string }
+export interface ArListFilters { status?: string; search?: string; waiting?: boolean; from?: string; to?: string; brand?: string; /** "User" filter: admin_users.id — invoices this user created or posted. */ staff?: number | null }
+
+/**
+ * AR Invoice list "User" dropdown: active staff users (not customers), grouped by role on screen.
+ * Every role except System Admin only sees users of its own role kind (same rule as the Orders list).
+ */
+async function arStaffUsers(session: AdminSession): Promise<{ id: number; label: string; role: string; kind: string }[]> {
+  const kind = session.isSuperAdmin ? null : session.kind;
+  const users = await query<{ id: number; userid: string | null; full_name: string | null; email: string | null; kind: string; role_name: string }[]>(
+    `SELECT a.id, a.userid, a.full_name, a.email, r.kind, r.name AS role_name
+       FROM admin_users a
+       JOIN admin_roles r ON r.id = a.role_id AND r.company_id = a.company_id
+      WHERE a.company_id = ? AND a.is_active = 1 AND r.kind <> 'customer' ${kind ? "AND r.kind = ?" : ""}
+      ORDER BY COALESCE(NULLIF(a.full_name, ''), a.userid, a.email)`,
+    [getCompanyId(), ...(kind ? [kind] : [])]
+  );
+  return users.map((u) => ({
+    id: u.id,
+    label: `${u.full_name || u.userid || u.email || `#${u.id}`}${u.userid && u.full_name ? ` (${u.userid})` : ""}`,
+    role: u.role_name,
+    kind: u.kind,
+  }));
+}
 
 /** Brand choices: SAP Product Brand cost centers in config's brandList, within the user's role Data Permission. */
 export async function arBrandOptions(session: AdminSession): Promise<{ code: string; name: string | null }[]> {
@@ -621,6 +643,18 @@ export async function listArInvoices(session: AdminSession, f: ArListFilters) {
   if (f.from && DATE_RE.test(f.from)) { where.push("d.doc_date >= ?"); params.push(f.from); }
   if (f.to && DATE_RE.test(f.to)) { where.push("d.doc_date <= ?"); params.push(f.to); }
   if (f.brand?.trim()) { where.push("d.brand_code = ?"); params.push(f.brand.trim()); }
+  if (f.staff) {
+    // Non-System-Admin roles may only pick users of their own role kind (same rule as the Orders list).
+    if (!session.isSuperAdmin) {
+      const picked = await queryOne<{ kind: string }>(
+        `SELECT r.kind FROM admin_users a JOIN admin_roles r ON r.id = a.role_id AND r.company_id = a.company_id WHERE a.company_id = ? AND a.id = ?`,
+        [companyId, f.staff]
+      );
+      if (picked?.kind !== session.kind) throw new ArError("You can only filter by users of your own role level", 403);
+    }
+    where.push("(d.created_by = ? OR d.posted_by = ?)");
+    params.push(f.staff, f.staff);
+  }
   if (f.search?.trim()) {
     const like = `%${f.search.trim()}%`;
     where.push("(d.doc_number LIKE ? OR d.sap_doc_no LIKE ? OR d.sap_card_code LIKE ? OR d.card_name LIKE ? OR d.num_at_card LIKE ? OR d.comments LIKE ? OR CAST(d.sap_doc_num AS CHAR) = ?)");
@@ -647,6 +681,7 @@ export async function listArInvoices(session: AdminSession, f: ArListFilters) {
   return {
     sapUser: me,
     brands: await arBrandOptions(session),
+    staffUsers: await arStaffUsers(session),
     rows: f.waiting ? list.filter((r) => r.waitingForMe) : list,
     counts: { waitingForMe: list.filter((r) => r.waitingForMe).length },
   };
