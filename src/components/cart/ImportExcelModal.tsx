@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useState, useRef } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import * as XLSX from "xlsx";
@@ -10,7 +11,7 @@ import { allocateFreeQty, cartPromoFields, programTotals, promoForQty, promoMinL
 const MAX_CODES = 500;
 
 function formatPrice(amount: number): string {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(amount) + "₫";
+  return fmtAmount(amount);
 }
 
 // Case-insensitive, trimmed header matching against both locales' template
@@ -386,7 +387,7 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
 
   const programLabelOf = (line: ImportLine): string | null =>
     line.promoOverride
-      ? `${line.promoOverride.code ? `${line.promoOverride.code} · ` : ""}${line.promoOverride.name || t("product.promotion")} (-${line.promoOverride.pct}%${promoMinLabel(line.promoOverride)})`
+      ? `${line.promoOverride.code ? `${line.promoOverride.code} · ` : ""}${line.promoOverride.name || t("product.promotion")} (-${fmtNum(line.promoOverride.pct)}%${promoMinLabel(line.promoOverride)})`
       : line.giveawayOverride
       ? `🎁 ${line.giveawayOverride.code ? `${line.giveawayOverride.code} · ` : ""}${line.giveawayOverride.name || t("product.promotion")}`
       : null;
@@ -400,15 +401,15 @@ export default function ImportExcelModal({ isOpen, onClose }: { isOpen: boolean;
       <>
         {extraFree > 0 && (
           <div style={{ fontSize: "0.7rem", color: "var(--color-success, #059669)" }}>
-            🎁 {t.rich("cart.freeGiftSame", { qty: extraFree, ...boldRed })}
+            🎁 {t.rich("cart.freeGiftSame", { qty: fmtNum(extraFree), ...boldRed })}
           </div>
         )}
         {freeQty > 0 && (
           <div style={{ fontSize: "0.7rem", color: "var(--color-success, #059669)" }}>
             🎁{" "}
             {giveaway.giveItemCode === line.product.sapItemCode
-              ? t.rich("cart.freeGiftSame", { qty: freeQty, ...boldRed })
-              : t.rich("cart.freeGift", { qty: freeQty, item: giveaway.giveItemName || giveaway.giveItemCode || "", ...boldRed })}
+              ? t.rich("cart.freeGiftSame", { qty: fmtNum(freeQty), ...boldRed })
+              : t.rich("cart.freeGift", { qty: fmtNum(freeQty), item: giveaway.giveItemName || giveaway.giveItemCode || "", ...boldRed })}
           </div>
         )}
       </>
@@ -751,7 +752,7 @@ function ProgramChooser({ lines, draft, excelQty, locale, onPick, programLabelOf
                   <span style={{ fontFamily: "monospace", fontWeight: 700 }}>{g.code}</span>
                   <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>{name}</span>
                   <span style={{ fontSize: "0.8125rem", whiteSpace: "nowrap" }}>
-                    {t("import.buyQtyFixed")}: <b>{qty}</b>
+                    {t("import.buyQtyFixed")}: <b>{fmtNum(qty)}</b>
                   </span>
                 </div>
                 <table style={{ width: "100%", fontSize: "0.8125rem", borderCollapse: "collapse" }}>
@@ -787,7 +788,7 @@ function ProgramChooser({ lines, draft, excelQty, locale, onPick, programLabelOf
                             </div>
                             {give && (
                               <div style={{ fontSize: "0.7rem", color: "var(--text-tertiary)" }}>
-                                {t("import.buyGet", { buy: Number(give.buyQty), get: Number(give.giveQty) })}{" "}
+                                {t("import.buyGet", { buy: fmtNum(give.buyQty), get: fmtNum(give.giveQty) })}{" "}
                                 {give.giveItemCode === p.sapItemCode ? t("import.sameItem") : `${give.giveItemCode ?? ""} ${give.giveItemName ?? ""}`}
                               </div>
                             )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import { styles, SyncButton, Toggle, LoadingOrEmpty } from "../adminUi";
 import { useAdminSession } from "../layout";
@@ -36,7 +37,7 @@ type SortKey = "sap_item_code" | "item_name_vi" | "category" | "base_price" | "i
 type SortDir = "ASC" | "DESC";
 
 function formatPrice(v: string) {
-  return new Intl.NumberFormat("vi-VN").format(Number(v)) + "₫";
+  return fmtNum(v);
 }
 
 export default function ItemsPage() {
@@ -136,7 +137,7 @@ export default function ItemsPage() {
           <div>
             <h1 style={styles.title}>Items</h1>
             <p style={styles.subtitle}>
-              {total} items cached. Double-click a column header to sort.
+              {fmtNum(total)} items cached. Double-click a column header to sort.
               The toggle hides/shows an individual item without changing its item group —
               that choice survives future syncs. <strong>Sales UOM</strong> overrides the unit of
               measure shown to customers (storefront, cart, orders) when set — leave it blank to use

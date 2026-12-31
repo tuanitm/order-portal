@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum, groupTyped, typedToNumber } from "@/lib/numberFormat";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { createPortal } from "react-dom";
@@ -38,15 +39,10 @@ interface Preview { name: string; applies: boolean | null; approvers: string[]; 
 
 const today = () => { const d = new Date(Date.now() + 7 * 3600 * 1000); return d.toISOString().slice(0, 10); };
 const rateOf = (code: string) => { const m = /^S(\d{2})$/i.exec(code.trim()); return m ? Number(m[1]) : 0; };
-const n = (v: string) => (v.trim() === "" || v.trim() === "-" ? 0 : Number(v.replace(/,/g, "")));
-/** Unit price as typed → "1,500,000" (thousand separators; keeps a leading "-" and a decimal part). */
-const groupDigits = (v: string) => {
-  const s = v.replace(/[^\d.-]/g, "");
-  const neg = s.startsWith("-");
-  const [int, ...rest] = s.replace(/-/g, "").split(".");
-  const intFmt = int.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${neg ? "-" : ""}${intFmt}${rest.length ? `.${rest.join("")}` : ""}`;
-};
+/** A typed box (quantity, price, Disc %) → number, in the system number format. */
+const n = typedToNumber;
+/** A stored price / quantity / Disc % as the box shows it (system thousand separator); typed text goes through groupTyped / typedToNumber. */
+const priceText = (v: number | string) => fmtNum(v, { maxDecimals: 6 });
 const lineTotal = (l: Line) => Math.round(n(l.quantity) * n(l.unitPrice) * (1 - n(l.discountPct) / 100));
 let keySeq = 1;
 const emptyLine = (): Line => ({ key: keySeq++, itemCode: "", itemName: "", uom: null, brandCode: null, quantity: "-1", unitPrice: "", discountPct: "0", vatGroup: "", description: "", rbtRef: null, rbtCode: null, rbtName: null, rbtAmount: null });
@@ -188,7 +184,7 @@ export default function ArInvoicePage() {
       });
       setLines(j.lines.map((l: Detail["lines"][number]) => ({
         key: keySeq++, itemCode: l.item_code, itemName: l.item_name ?? "", uom: l.uom, brandCode: l.brand_code,
-        quantity: String(Number(l.quantity)), unitPrice: groupDigits(String(Number(l.unit_price))), discountPct: String(Number(l.discount_pct)), vatGroup: l.vat_group ?? "", description: l.description ?? "",
+        quantity: priceText(l.quantity), unitPrice: priceText(l.unit_price), discountPct: priceText(l.discount_pct), vatGroup: l.vat_group ?? "", description: l.description ?? "",
         rbtRef: l.rbt_ref, rbtCode: l.rbt_code, rbtName: l.rbt_name, rbtAmount: null,
       })));
       if (j.can.edit) loadCustomer(d.sap_card_code, true).catch(() => { });
@@ -242,7 +238,7 @@ export default function ArInvoicePage() {
       const it = r.suggestedItem ? found.get(r.suggestedItem) : undefined;
       return {
         ...emptyLine(), itemCode: it?.itemCode ?? "", itemName: it?.itemName ?? "", uom: it?.uom ?? null, brandCode: it?.brandCode ?? null,
-        quantity: "-1", unitPrice: groupDigits(String(r.amount)), vatGroup: it?.vatGroup ?? "S08", description: r.suggestedText ?? "",
+        quantity: "-1", unitPrice: priceText(r.amount), vatGroup: it?.vatGroup ?? "S08", description: r.suggestedText ?? "",
         rbtRef: r.docEntry, rbtCode: r.code, rbtName: r.name, rbtAmount: r.amount,
       };
     });
@@ -286,7 +282,7 @@ export default function ArInvoicePage() {
   };
 
   const save = async (andPost: boolean) => {
-    if (andPost && !confirm(`Post this AR Invoice to SAP as ${lookups?.sapUser ?? "your SAP user"}?\n\nTotal ${money(totals.total)} ₫ for ${customer?.sap_card_code}. ${preview?.some((p) => p.applies !== false) ? "It is saved in SAP as a Draft (Adm Confirmed) and waits for the approvers first." : "SAP adds it straight away (no approval template applies)."}`)) return;
+    if (andPost && !confirm(`Post this AR Invoice to SAP as ${lookups?.sapUser ?? "your SAP user"}?\n\nTotal ${money(totals.total)} for ${customer?.sap_card_code}. ${preview?.some((p) => p.applies !== false) ? "It is saved in SAP as a Draft (Adm Confirmed) and waits for the approvers first." : "SAP adds it straight away (no approval template applies)."}`)) return;
     const saved = await call("save", () => fetch(isNew ? "/api/admin/ar-invoices" : `/api/admin/ar-invoices/${id}`, {
       method: isNew ? "POST" : "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body()),
     }));
@@ -524,9 +520,9 @@ export default function ArInvoicePage() {
                       <textarea style={{ ...input, minHeight: 34, resize: "vertical", fontFamily: "inherit" }} rows={1} maxLength={254} disabled={!editable} value={l.description}
                         onChange={(e) => setLine(l.key, { description: e.target.value })} />
                     </td>
-                    <td style={{ ...td, width: 80 }}><input style={{ ...input, textAlign: "right" }} disabled={!editable} value={l.quantity} title="Negative for a decrease (e.g. −1 for a commercial discount)" onChange={(e) => setLine(l.key, { quantity: e.target.value })} /></td>
-                    <td style={{ ...td, width: 140 }}><input style={{ ...input, textAlign: "right" }} disabled={!editable} value={l.unitPrice} placeholder="0" inputMode="decimal" onChange={(e) => setLine(l.key, { unitPrice: groupDigits(e.target.value) })} /></td>
-                    <td style={{ ...td, width: 70 }}><input style={{ ...input, textAlign: "right" }} disabled={!editable} value={l.discountPct} onChange={(e) => setLine(l.key, { discountPct: e.target.value })} /></td>
+                    <td style={{ ...td, width: 80 }}><input style={{ ...input, textAlign: "right" }} disabled={!editable} value={l.quantity} title="Negative for a decrease (e.g. −1 for a commercial discount)" onChange={(e) => setLine(l.key, { quantity: groupTyped(e.target.value, true) })} /></td>
+                    <td style={{ ...td, width: 140 }}><input style={{ ...input, textAlign: "right" }} disabled={!editable} value={l.unitPrice} placeholder="0" inputMode="decimal" onChange={(e) => setLine(l.key, { unitPrice: groupTyped(e.target.value, true) })} /></td>
+                    <td style={{ ...td, width: 70 }}><input style={{ ...input, textAlign: "right" }} disabled={!editable} value={l.discountPct} onChange={(e) => setLine(l.key, { discountPct: groupTyped(e.target.value, true) })} /></td>
                     <td style={{ ...td, width: 90 }}>
                       <select style={input} disabled={!editable} value={l.vatGroup} onChange={(e) => setLine(l.key, { vatGroup: e.target.value })}>
                         {!lookups?.vatGroups.some((v) => v.code === l.vatGroup) && <option value={l.vatGroup}>{l.vatGroup || "—"}</option>}
@@ -564,7 +560,7 @@ export default function ArInvoicePage() {
             <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "0.25rem 1.5rem", fontSize: "0.875rem", lineHeight: 1.4, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", marginLeft: "auto" }}>
               <span>Total No. VAT: <b>{money(totals.before)}</b></span>
               <span>VAT: <b>{money(totals.vat)}</b></span>
-              <span>Total: <b>{money(totals.total)} ₫</b></span>
+              <span>Total: <b>{money(totals.total)}</b></span>
             </div>
           </div>
           <div className="m-stack" style={{ display: "flex", alignItems: "flex-end", gap: 12 }}>

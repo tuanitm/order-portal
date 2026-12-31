@@ -1,3 +1,5 @@
+import { fmtAmount } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { getSapSoHeaders } from "@/lib/soApproval/sapData";
@@ -21,6 +23,7 @@ export interface SapTotalCheck {
 }
 
 export async function checkSapTotal(orderId: number): Promise<SapTotalCheck | null> {
+  await getThousandSeparator(); // for sapTotalMismatchMessage
   const companyId = getCompanyId();
   const order = await queryOne<{ sap_doc_entry: number | null; status: string }>(
     `SELECT sap_doc_entry, status FROM orders WHERE company_id = ? AND id = ?`,
@@ -53,9 +56,9 @@ export async function checkSapTotalSafely(orderId: number): Promise<SapTotalChec
   }
 }
 
-const vnd = (n: number) => Math.round(n).toLocaleString("vi-VN");
+const vnd = (n: number) => fmtAmount(n);
 
 export function sapTotalMismatchMessage(c: SapTotalCheck): string {
-  return `SAP Sales Order ${c.sapDocNum} total (before VAT) is ${vnd(c.sap)} ₫, but this portal order is ${vnd(c.portal)} ₫ `
-    + `(difference ${c.diff > 0 ? "+" : ""}${vnd(c.diff)} ₫). SAP priced it differently — check the discount / promotion lines in SAP before approving.`;
+  return `SAP Sales Order ${c.sapDocNum} total (before VAT) is ${vnd(c.sap)}, but this portal order is ${vnd(c.portal)} `
+    + `(difference ${c.diff > 0 ? "+" : ""}${vnd(c.diff)}). SAP priced it differently — check the discount / promotion lines in SAP before approving.`;
 }

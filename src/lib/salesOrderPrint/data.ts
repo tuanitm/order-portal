@@ -1,3 +1,5 @@
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { getVatRates } from "@/lib/vatRates";
@@ -65,6 +67,7 @@ function vnDate(d: Date | string | null): string {
 }
 
 export async function loadSalesOrderPrintData(orderId: number): Promise<SalesOrderPrintData | null> {
+  await getThousandSeparator(); // for fmtMoney / fmt2 in the PDF
   const companyId = getCompanyId();
   const o = await queryOne<{
     order_number: string; sap_so_number: string | null; sap_doc_entry: number | null; created_at: Date | string | null;
@@ -144,6 +147,6 @@ export async function loadSalesOrderPrintData(orderId: number): Promise<SalesOrd
   };
 }
 
-export const fmtMoney = (n: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Math.round(n));
-export const fmt2 = (n: number) => new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+export const fmtMoney = (n: number) => fmtAmount(n);
+export const fmt2 = (n: number) => fmtNum(n, { minDecimals: 2, maxDecimals: 2 });
 export const fmtTax = (r: number | null) => (r == null ? "" : `${r}%`);

@@ -2,8 +2,10 @@
 
 import { useState, useEffect, useCallback, Fragment } from "react";
 import { styles, btn, Section, Badge } from "../adminUi";
+import { useAdminSession } from "../layout";
 import { AutoApprovalPanel } from "../AutoApprovalPanel";
 import { VN_TIME_ZONE } from "@/lib/vnTime";
+import { THOUSAND_SEPARATOR_OPTIONS, normalizeThousandSeparator, setActiveThousandSeparator } from "@/lib/numberFormat";
 import {
   validateStockSyncWindows,
   STOCK_SYNC_MIN_MINUTES,
@@ -70,6 +72,10 @@ export default function SettingsPage() {
   const [soApprovalFromDate, setSoApprovalFromDate] = useState("");
   const [allowBackDate, setAllowBackDate] = useState(false);
   const [allowSellingExpired, setAllowSellingExpired] = useState(true);
+  const isSuperAdmin = !!useAdminSession()?.isSuperAdmin;
+  // "Number thousand separator" (System Admin only): sent with Save only when it was changed.
+  const [thousandSeparator, setThousandSeparator] = useState(normalizeThousandSeparator(null));
+  const [savedThousandSeparator, setSavedThousandSeparator] = useState(normalizeThousandSeparator(null));
   // "FOC customers": SAP customer codes, comma-separated.
   const [focCustomers, setFocCustomers] = useState("");
   // "FOC fixed reason": "OTIC0101=302001, …" — every line of that customer's orders must carry that Reason.
@@ -192,6 +198,9 @@ export default function SettingsPage() {
       setAllowBackDate(!!data.schedule.allow_back_date);
       // Not there before the migration = on (the default).
       setAllowSellingExpired(data.schedule.allow_selling_expired == null ? true : !!data.schedule.allow_selling_expired);
+      const sep = normalizeThousandSeparator(data.schedule.thousand_separator);
+      setThousandSeparator(sep);
+      setSavedThousandSeparator(sep);
       setFocCustomers(data.schedule.foc_customers || "");
       setFocFixedReason(data.schedule.foc_fixed_reason || "");
     }
@@ -211,10 +220,15 @@ export default function SettingsPage() {
       const res = await fetch("/api/admin/settings/sync-schedule", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isEnabled, intervalHours, postSoMode, soApprovalFromDate: soApprovalFromDate || null, allowBackDate, allowSellingExpired, focCustomers, focFixedReason }),
+        body: JSON.stringify({
+          isEnabled, intervalHours, postSoMode, soApprovalFromDate: soApprovalFromDate || null, allowBackDate, allowSellingExpired, focCustomers, focFixedReason,
+          ...(thousandSeparator !== savedThousandSeparator ? { thousandSeparator } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save");
+      setSavedThousandSeparator(thousandSeparator);
+      setActiveThousandSeparator(thousandSeparator); // this tab at once; other open tabs after a reload
       setSchedule(data.schedule);
       if (data.schedule) { setFocCustomers(data.schedule.foc_customers || ""); setFocFixedReason(data.schedule.foc_fixed_reason || ""); }
       setMessage("Saved.");
@@ -389,6 +403,17 @@ export default function SettingsPage() {
                       Req. Shelf Life From = -100, as entered in SAP. Customers with a rule (e.g. 70%–100%) always keep their range — this setting
                       doesn&apos;t apply to them. Unchecked: SAP refuses such lines (&quot;Insufficient stock at lines&quot;). Saved with the settings below.
                     </span>
+                  </span>
+                </label>
+                <label style={{ display: "block", marginTop: "0.875rem" }}>
+                  <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--text-primary, #0F172A)" }}>Number thousand separator</span>
+                  <select value={thousandSeparator} disabled={!isSuperAdmin} onChange={(e) => setThousandSeparator(e.target.value)}
+                    style={{ display: "block", marginTop: 4, padding: "0.4rem 0.6rem", border: "1px solid var(--color-gray-200, #E2E8F0)", borderRadius: 6, fontSize: "0.8125rem" }}>
+                    {THOUSAND_SEPARATOR_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                  <span style={{ display: "block", marginTop: 4, fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>
+                    For every quantity, unit price, line amount, tax and total in the system (default: comma). The decimal separator is always the opposite one: comma → 1,000,000.20, dot → 1.000.000,20.
+                    Only System Admin can change it. Saved with the settings below; other open pages show it after a reload.
                   </span>
                 </label>
                 <label style={{ display: "block", marginTop: "0.875rem" }}>

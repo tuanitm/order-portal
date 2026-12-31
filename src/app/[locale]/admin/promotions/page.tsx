@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import type { CSSProperties } from "react";
 import { styles, Badge, SyncButton, LoadingOrEmpty } from "../adminUi";
@@ -365,8 +366,8 @@ export default function PromotionsPage() {
                       <td style={styles.td}>
                         <span style={{ fontFamily: "monospace" }}>{p.selling_item_code || "—"}</span> {p.selling_item_name ? `— ${p.selling_item_name}` : ""}
                       </td>
-                      <td style={styles.td}>{p.disc_pct ? `${p.disc_pct}%` : "—"}</td>
-                      <td style={styles.td}>{p.selling_qty || "—"}</td>
+                      <td style={styles.td}>{p.disc_pct ? `${fmtNum(p.disc_pct, { minDecimals: 2, maxDecimals: 2 })}%` : "—"}</td>
+                      <td style={styles.td}>{fmtNum(p.selling_qty) || "—"}</td>
                       <td style={styles.td}>
                         {p.giving_item_code ? (
                           <>
@@ -376,7 +377,7 @@ export default function PromotionsPage() {
                           "—"
                         )}
                       </td>
-                      <td style={styles.td}>{p.giving_qty || "—"}</td>
+                      <td style={styles.td}>{fmtNum(p.giving_qty) || "—"}</td>
                       <td style={{ ...styles.td, fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)" }}>
                         {p.begin_date?.slice(0, 10) || "…"} → {p.end_date?.slice(0, 10) || "…"}
                       </td>

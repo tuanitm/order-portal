@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum, groupTyped, typedToNumber } from "@/lib/numberFormat";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { createPortal } from "react-dom";
@@ -51,12 +52,10 @@ interface Detail {
 }
 
 const today = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-const n = (v: string) => (v.trim() === "" ? 0 : Number(v.replace(/,/g, "")));
-const group = (v: string) => {
-  const s = v.replace(/[^\d.]/g, "");
-  const [i, ...rest] = s.split(".");
-  return `${i.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${rest.length ? `.${rest.join("")}` : ""}`;
-};
+/** A typed box (quantity, price, Disc %) → number, in the system number format. */
+const n = typedToNumber;
+/** A stored price / quantity as the box shows it (system thousand separator); typed text goes through groupTyped / typedToNumber. */
+const priceText = (v: number | string) => fmtNum(v, { maxDecimals: 6 });
 const rateOf = (code: string) => { const m = /^S(\d{2})$/i.exec(code.trim()); return m ? Number(m[1]) : 0; };
 let keySeq = 1;
 /** Excel import of typed-in lines: template columns, and the headers accepted for each (case-insensitive, EN / VI). */
@@ -175,8 +174,8 @@ export default function ReturnRequestPage() {
       setCustomer({ sap_card_code: d.sap_card_code, card_name: d.card_name });
       setH({ returnType: d.return_type || "401", docDate: d.doc_date, warehouseCode: d.warehouse_code ?? "", reason: d.reason ?? "", comments: d.comments ?? "" });
       setLines((j.lines as Detail["lines"]).map((l) => ({
-        key: keySeq++, itemCode: l.item_code, itemName: l.item_name ?? "", uom: l.uom, quantity: String(Number(l.quantity)),
-        unitPrice: group(String(Number(l.unit_price))), vatGroup: l.vat_group ?? "", notes: l.line_notes ?? "",
+        key: keySeq++, itemCode: l.item_code, itemName: l.item_name ?? "", uom: l.uom, quantity: priceText(l.quantity),
+        unitPrice: priceText(l.unit_price), vatGroup: l.vat_group ?? "", notes: l.line_notes ?? "",
         reasonCode: l.reason_code ?? defaultReason(d.return_type || "401", Number(l.unit_price) === 0), gift: Number(l.unit_price) === 0, brand: d.brand_code,
         base: l.base_doc_entry ? {
           docEntry: l.base_doc_entry, lineNum: Number(l.base_line_num), docNum: Number(l.base_doc_num), docNo: l.base_doc_no, numAtCard: l.base_num_at_card,
@@ -258,7 +257,7 @@ export default function ReturnRequestPage() {
         if (!invPick[`${inv.docEntry}:${l.lineNum}`] || next.some((x) => x.base?.docEntry === inv.docEntry && x.base.lineNum === l.lineNum)) continue;
         added++;
         next.push({
-          key: keySeq++, itemCode: l.itemCode, itemName: l.itemName ?? "", uom: l.uom, quantity: String(l.returnable), unitPrice: group(String(l.netPrice)),
+          key: keySeq++, itemCode: l.itemCode, itemName: l.itemName ?? "", uom: l.uom, quantity: priceText(l.returnable), unitPrice: priceText(l.netPrice),
           vatGroup: l.vatGroup ?? "", notes: "", reasonCode: defaultReason(h.returnType, l.gift), gift: l.gift, brand: l.brandCode,
           base: { docEntry: inv.docEntry, lineNum: l.lineNum, docNum: inv.docNum, docNo: inv.docNo, numAtCard: inv.numAtCard, invSeri: inv.invSeri, docDate: inv.docDate,
             invQty: l.quantity, returnable: l.returnable, price: l.price, netPrice: l.netPrice },
@@ -282,7 +281,7 @@ export default function ReturnRequestPage() {
   const addItem = (it: Item) => {
     if (!customer) { setError("Choose the customer first (or pull an AR Invoice)"); return; }
     setLines((ls) => [...ls, {
-      key: keySeq++, itemCode: it.itemCode, itemName: it.itemName, uom: it.uom, quantity: "1", unitPrice: group(String(it.price ?? 0)),
+      key: keySeq++, itemCode: it.itemCode, itemName: it.itemName, uom: it.uom, quantity: "1", unitPrice: priceText(it.price ?? 0),
       vatGroup: it.vatGroup ?? "", notes: "", base: null, reasonCode: defaultReason(h.returnType, false), gift: false, brand: it.brandCode,
     }]);
   };
@@ -357,7 +356,7 @@ export default function ReturnRequestPage() {
           if (!it) { issues.push(`Row ${p.row} (${p.code}): ${rejected[p.code.toUpperCase()] ?? "not available"}`); continue; }
           const price = p.price ?? it.price ?? 0;
           added.push({
-            key: keySeq++, itemCode: it.itemCode, itemName: it.itemName, uom: it.uom, quantity: String(p.qty), unitPrice: group(String(price)),
+            key: keySeq++, itemCode: it.itemCode, itemName: it.itemName, uom: it.uom, quantity: priceText(p.qty), unitPrice: priceText(price),
             vatGroup: p.vat || it.vatGroup || "", notes: p.notes, base: null, reasonCode: p.reason || defaultReason(h.returnType, price === 0), gift: price === 0, brand: it.brandCode,
           });
         }
@@ -420,7 +419,7 @@ export default function ReturnRequestPage() {
     const missing = [!h.reason.trim() && "Reason", !h.comments.trim() && "Remarks"].filter((x): x is string => !!x);
     if (!h.warehouseCode) missing.push("Return to warehouse");
     if (missing.length) { setError(`${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} required`); return; }
-    if (andSubmit && !confirm(`Submit this Return Request for ${cardCode} to SAP?\n\n${lines.length} line(s), total ${money(totals.total)} ₫.${brands.length > 1 ? `\nThe lines are of ${brands.length} Brands (${brands.map((b) => b || "—").join(", ")}) — they become ${brands.length} Return Requests, one per Brand.` : ""}\nIt is added to SAP as a Return Request under your SAP user and locked here (change or cancel it in SAP afterwards).`)) return;
+    if (andSubmit && !confirm(`Submit this Return Request for ${cardCode} to SAP?\n\n${lines.length} line(s), total ${money(totals.total)}.${brands.length > 1 ? `\nThe lines are of ${brands.length} Brands (${brands.map((b) => b || "—").join(", ")}) — they become ${brands.length} Return Requests, one per Brand.` : ""}\nIt is added to SAP as a Return Request under your SAP user and locked here (change or cancel it in SAP afterwards).`)) return;
     const saved = await call("save", () => fetch(isNew ? "/api/admin/return-requests" : `/api/admin/return-requests/${id}`, {
       method: isNew ? "POST" : "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body()),
     }));
@@ -599,7 +598,7 @@ export default function ReturnRequestPage() {
                 <div key={inv.docEntry} style={{ border: "1px solid var(--color-gray-200, #E2E8F0)", borderRadius: 8, padding: "0.6rem 0.75rem", marginBottom: "0.75rem" }}>
                   <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}>
                     <b>{invRef(inv)}</b>
-                    <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>DocNum {inv.docNum} · {dmy(inv.docDate)} · {inv.cardCode} {inv.cardName} · {money(inv.docTotal)} ₫</span>
+                    <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>DocNum {inv.docNum} · {dmy(inv.docDate)} · {inv.cardCode} {inv.cardName} · {money(inv.docTotal)}</span>
                     <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                       {all.length > 0 && <button type="button" style={{ ...btn("secondary"), padding: "0.25rem 0.6rem" }}
                         onClick={() => setInvPick((p) => { const next = { ...p }; const on = !all.every((l) => p[keyOf(l)]); for (const l of all) next[keyOf(l)] = on; return next; })}>Tick / untick all</button>}
@@ -623,10 +622,10 @@ export default function ReturnRequestPage() {
                               <div style={{ color: "var(--text-secondary)" }}>{l.itemName}</div>
                             </td>
                             <td style={td}>{l.brandCode ?? "—"}</td>
-                            <td style={{ ...td, ...right }}>{l.quantity} {l.uom ?? ""}</td>
-                            <td style={{ ...td, ...right, fontWeight: 700 }} title={l.returnedElsewhere ? `${l.returnedElsewhere} already on other Return Requests` : undefined}>{l.returnable}{l.returnedElsewhere ? " *" : ""}</td>
+                            <td style={{ ...td, ...right }}>{fmtNum(l.quantity)} {l.uom ?? ""}</td>
+                            <td style={{ ...td, ...right, fontWeight: 700 }} title={l.returnedElsewhere ? `${fmtNum(l.returnedElsewhere)} already on other Return Requests` : undefined}>{fmtNum(l.returnable)}{l.returnedElsewhere ? " *" : ""}</td>
                             <td style={{ ...td, ...right }}>{money(l.price)}</td>
-                            <td style={{ ...td, ...right }}>{l.discountPct ? `${l.discountPct}%` : "—"}</td>
+                            <td style={{ ...td, ...right }}>{l.discountPct ? `${fmtNum(l.discountPct, { maxDecimals: 4 })}%` : "—"}</td>
                             <td style={{ ...td, ...right, fontWeight: 700 }}>{money(l.netPrice)}</td>
                             <td style={td}>{l.vatGroup}</td>
                           </tr>
@@ -684,15 +683,15 @@ export default function ReturnRequestPage() {
                         <td style={{ ...td, whiteSpace: "nowrap" }}>{l.brand ?? "—"}</td>
                         <td style={td}>{l.uom ?? ""}</td>
                         <td style={{ ...td, ...right }}>{l.base ? l.base.invQty : "—"}</td>
-                        <td style={{ ...td, ...right }}>{l.base ? l.base.returnable : "—"}</td>
+                        <td style={{ ...td, ...right }}>{l.base ? fmtNum(l.base.returnable) : "—"}</td>
                         <td style={{ ...td, width: 90 }}>
                           <input style={{ ...input, textAlign: "right", borderColor: over || qty <= 0 ? "#DC2626" : undefined }} disabled={!editable} inputMode="decimal" value={l.quantity}
-                            title={over ? `At most ${l.base?.returnable} can be returned from this invoice line` : undefined}
-                            onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(/[^\d.]/g, "") })} />
+                            title={over ? `At most ${fmtNum(l.base?.returnable)} can be returned from this invoice line` : undefined}
+                            onChange={(e) => setLine(l.key, { quantity: groupTyped(e.target.value) })} />
                         </td>
                         <td style={{ ...td, ...right, fontSize: "0.74rem" }}>{l.base ? <>{money(l.base.price)}<div style={{ fontWeight: 700 }}>{money(l.base.netPrice)}</div></> : "—"}</td>
                         <td style={{ ...td, width: 130 }}>
-                          <input style={{ ...input, textAlign: "right" }} disabled={!editable} inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: group(e.target.value) })} />
+                          <input style={{ ...input, textAlign: "right" }} disabled={!editable} inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: groupTyped(e.target.value) })} />
                         </td>
                         <td style={{ ...td, width: 70 }}>
                           <input style={input} disabled={!editable} value={l.vatGroup} maxLength={10} onChange={(e) => setLine(l.key, { vatGroup: e.target.value.toUpperCase() })} />
@@ -721,7 +720,7 @@ export default function ReturnRequestPage() {
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "1.5rem", marginTop: 10, fontSize: "0.875rem" }}>
             <span>Total (excl. VAT) <b>{money(totals.before)}</b></span>
             <span>VAT <b>{money(totals.vat)}</b></span>
-            <span>Total <b style={{ fontSize: "1rem" }}>{money(totals.total)} ₫</b></span>
+            <span>Total <b style={{ fontSize: "1rem" }}>{money(totals.total)}</b></span>
           </div>
         </div>
 

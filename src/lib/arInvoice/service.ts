@@ -1,3 +1,5 @@
+import { fmtNum } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import { cleanRefNo, getRefNo, refNoReady, setRefNo, REF_NO_MIGRATION_HINT } from "@/lib/refNo";
 import { arInvNotesReady, cleanArInvNotes, getArInvNotes, setArInvNotes, AR_INV_NOTES_MIGRATION_HINT } from "@/lib/arInvoice/invNotes";
 import { backDateError, getAllowBackDate } from "@/lib/backDate";
@@ -847,6 +849,7 @@ export async function prepareArInvoice(session: AdminSession, id: number | null,
   const lines = (input.lines ?? []).filter((l) => String(l.itemCode ?? "").trim());
   if (lines.length === 0) throw new ArError("Add at least one line");
   if (lines.length > 200) throw new ArError("At most 200 lines");
+  await getThousandSeparator();
   const items = new Map((await searchArItems(session, "", [...new Set(lines.map((l) => l.itemCode.trim()))])).map((i) => [i.itemCode, i]));
   const rbtRefs = lines.map((l) => (l.rbtRef ? Number(l.rbtRef) : null)).filter((x): x is number => x !== null);
   if (new Set(rbtRefs).size !== rbtRefs.length) throw new ArError("The same rebate is on two lines");
@@ -865,7 +868,7 @@ export async function prepareArInvoice(session: AdminSession, id: number | null,
       if (!rbt) throw new ArError(`Line ${i + 1}: rebate ${l.rbtRef} is not an open rebate of ${customer.sap_card_code}`);
       if (rbt.usedBy) throw new ArError(`Line ${i + 1}: rebate ${rbt.code} is already on ${rbt.usedBy}`);
       const amount = Math.abs(lineTotalOf({ quantity, unitPrice, discountPct }));
-      if (amount > rbt.amount + 1) throw new ArError(`Line ${i + 1}: ${amount.toLocaleString("en-US")} is more than rebate ${rbt.code}'s ${rbt.amount.toLocaleString("en-US")}`);
+      if (amount > rbt.amount + 1) throw new ArError(`Line ${i + 1}: ${fmtNum(amount)} is more than rebate ${rbt.code}'s ${fmtNum(rbt.amount)}`);
     }
     return {
       line_no: i + 1, item_code: it.itemCode, item_name: it.itemName, uom: it.uom, quantity, unit_price: unitPrice, discount_pct: discountPct,

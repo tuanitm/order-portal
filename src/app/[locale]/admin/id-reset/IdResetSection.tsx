@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import { styles, btn, Section, Badge } from "../adminUi";
 
@@ -24,7 +25,7 @@ interface ResetResult {
   ms: number;
 }
 
-const fmt = (n: number | null) => (n == null ? "—" : n.toLocaleString());
+const fmt = (n: number | null) => (n == null ? "—" : fmtNum(n));
 
 /**
  * "Reset the Id": renumbers the ids of the SAP-sync and group tables back to

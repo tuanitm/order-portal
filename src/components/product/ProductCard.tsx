@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslations, useLocale } from "next-intl";
@@ -9,7 +10,7 @@ import QtyInput from "@/components/common/QtyInput";
 import { cartPromoFields, promoForQty, promoMinLabel, type ProductWithPricing } from "@/types/product";
 
 function formatPrice(amount: number): string {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(amount) + "₫";
+  return fmtAmount(amount);
 }
 
 type GiveawayOption = ProductWithPricing["giveawayOptions"][number];
@@ -201,7 +202,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
     >
       {promoOptions.map((o) => (
         <option key={o.code ?? o.name ?? Math.random()} value={o.code ?? ""}>
-          {(o.name || o.code || t("product.promotion"))} (-{o.pct}%{promoMinLabel(o)})
+          {(o.name || o.code || t("product.promotion"))} (-{fmtNum(o.pct)}%{promoMinLabel(o)})
         </option>
       ))}
     </select>
@@ -332,9 +333,9 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
                     className="product-card__discount-tooltip"
                     style={{ top: discountTooltipPos.top, left: discountTooltipPos.left }}
                   >
-                    {product.contractDiscPct > 0 && `${t("product.discountN", { n: 1 })}: ${product.contractDiscPct}%`}
+                    {product.contractDiscPct > 0 && `${t("product.discountN", { n: 1 })}: ${fmtNum(product.contractDiscPct)}%`}
                     {product.contractDiscPct > 0 && effectivePromoPct > 0 && " · "}
-                    {effectivePromoPct > 0 && `${t("product.discountN", { n: 2 })}: ${effectivePromoPct}%`}
+                    {effectivePromoPct > 0 && `${t("product.discountN", { n: 2 })}: ${fmtNum(effectivePromoPct)}%`}
                   </div>,
                   document.body
                 )}
@@ -357,7 +358,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
             to an exact stock figure), independent of the gate itself. */}
         {showAvailable && product.availableQty !== null && product.availableQty !== undefined && (
           <div className="product-card__stock" style={{ fontSize: "0.75rem", color: "var(--text-tertiary)", marginTop: "0.25rem" }}>
-            {t("product.stockAvailable", { qty: product.availableQty, uom: product.uom || "" })}
+            {t("product.stockAvailable", { qty: fmtNum(product.availableQty), uom: product.uom || "" })}
           </div>
         )}
 
@@ -476,10 +477,10 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
               {showDiscounts && hasDiscount && (product.contractDiscPct > 0 || effectivePromoPct > 0) && (
                 <div className="product-detail-modal__discounts">
                   {product.contractDiscPct > 0 && (
-                    <span>{t("product.discountN", { n: 1 })}: {product.contractDiscPct}%</span>
+                    <span>{t("product.discountN", { n: 1 })}: {fmtNum(product.contractDiscPct)}%</span>
                   )}
                   {effectivePromoPct > 0 && (
-                    <span>{t("product.discountN", { n: 2 })}: {effectivePromoPct}%</span>
+                    <span>{t("product.discountN", { n: 2 })}: {fmtNum(effectivePromoPct)}%</span>
                   )}
                 </div>
               )}
@@ -524,7 +525,7 @@ export default function ProductCard({ product, giveawayOverride }: ProductCardPr
             </div>
             {cartQty > 0 && (
               <div className="product-detail-modal__in-cart">
-                {t("product.inCart", { qty: cartQty, uom: product.uom || "PCS" })}
+                {t("product.inCart", { qty: fmtNum(cartQty), uom: product.uom || "PCS" })}
               </div>
             )}
           </div>

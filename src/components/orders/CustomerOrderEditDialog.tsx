@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { localizeError } from "@/lib/i18n/localizeError";
@@ -40,7 +41,7 @@ interface Line { key: number; code: string; name: string; product: ProductWithPr
 interface Address { name: string; address: string | null }
 
 let seq = 1;
-const money = (v: number) => new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(Math.round(v)) + "₫";
+const money = (v: number) => fmtAmount(v);
 
 export default function CustomerOrderEditDialog({ order, lines: orderLines, beforeWithTax, onClose, onSaved }: {
   order: EditableCustomerOrder;
@@ -306,21 +307,21 @@ export default function CustomerOrderEditDialog({ order, lines: orderLines, befo
                             {p && p.promotionOptions.length > 1 && (
                               <label style={{ display: "block", fontSize: "0.75rem", marginTop: 4 }}>{t("promotion")}:{" "}
                                 <select value={l.promotionCode ?? ""} onChange={(e) => change((ls) => ls.map((y) => (y.key === l.key ? { ...y, promotionCode: e.target.value || null } : y)))}>
-                                  {p.promotionOptions.map((o) => <option key={o.code ?? ""} value={o.code ?? ""}>{o.name || o.code} (−{Number(o.pct)}%{promoMinLabel(o)})</option>)}
+                                  {p.promotionOptions.map((o) => <option key={o.code ?? ""} value={o.code ?? ""}>{o.name || o.code} (−{fmtNum(o.pct)}%{promoMinLabel(o)})</option>)}
                                 </select>
                               </label>
                             )}
                             {p && p.giveawayOptions.length > 1 && (
                               <label style={{ display: "block", fontSize: "0.75rem", marginTop: 4 }}>{t("gift")}:{" "}
                                 <select value={l.giveawayKey ?? ""} onChange={(e) => change((ls) => ls.map((y) => (y.key === l.key ? { ...y, giveawayKey: e.target.value } : y)))}>
-                                  {p.giveawayOptions.map((o) => <option key={giveawayKeyOf(o)} value={giveawayKeyOf(o)}>{o.name || o.code} — {o.buyQty}+{o.giveQty} {o.giveItemCode === p.sapItemCode ? t("sameItem") : o.giveItemName || o.giveItemCode}</option>)}
+                                  {p.giveawayOptions.map((o) => <option key={giveawayKeyOf(o)} value={giveawayKeyOf(o)}>{o.name || o.code} — {fmtNum(o.buyQty)}+{fmtNum(o.giveQty)} {o.giveItemCode === p.sapItemCode ? t("sameItem") : o.giveItemName || o.giveItemCode}</option>)}
                                 </select>
                               </label>
                             )}
-                            {x && x.extraQty > 0 && <div style={{ fontSize: "0.75rem", color: "#059669", marginTop: 2 }}>{t("freeGift", { qty: x.extraQty, item: t("sameItem") })}</div>}
+                            {x && x.extraQty > 0 && <div style={{ fontSize: "0.75rem", color: "#059669", marginTop: 2 }}>{t("freeGift", { qty: fmtNum(x.extraQty), item: t("sameItem") })}</div>}
                             {x && x.freeQty > 0 && x.giveaway && (
                               <div style={{ fontSize: "0.75rem", color: "#059669", marginTop: 2 }}>
-                                {t("freeGift", { qty: x.freeQty, item: x.giveaway.giveItemCode === l.code ? t("sameItem") : x.giveaway.giveItemName || x.giveaway.giveItemCode })}
+                                {t("freeGift", { qty: fmtNum(x.freeQty), item: x.giveaway.giveItemCode === l.code ? t("sameItem") : x.giveaway.giveItemName || x.giveaway.giveItemCode })}
                               </div>
                             )}
                           </td>

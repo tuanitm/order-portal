@@ -15,7 +15,7 @@ interface OrderLineRow {
  * "Đặt lại" — copies a past order's items into the cart. Quantities come
  * from the order, but prices/promotions are looked up fresh from the
  * storefront pricing API (today's price, not the old order's), and the
- * order's free-gift lines (₫0) are skipped since the cart recalculates
+ * order's free-gift lines (price 0) are skipped since the cart recalculates
  * buy-give gifts itself from the quantity. Items no longer sellable are
  * skipped and reported.
  */

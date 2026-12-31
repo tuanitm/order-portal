@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import * as XLSX from "xlsx";
 import { styles, btn } from "../adminUi";
@@ -285,9 +286,9 @@ export function ArImportDialog({ base, onClose, onCreated }: { base: string; onC
                                       <td style={td}>{l.row}</td>
                                       <td style={td}><b>{l.itemCode}</b><div style={{ color: "var(--text-secondary, #64748B)" }}>{l.itemName}</div></td>
                                       <td style={{ ...td, maxWidth: 280 }}>{l.description}</td>
-                                      <td style={{ ...td, ...right }}>{l.quantity}</td>
+                                      <td style={{ ...td, ...right }}>{fmtNum(l.quantity)}</td>
                                       <td style={{ ...td, ...right }}>{money(l.unitPrice)}</td>
-                                      <td style={{ ...td, ...right }}>{l.discountPct}</td>
+                                      <td style={{ ...td, ...right }}>{fmtNum(l.discountPct, { maxDecimals: 4 })}</td>
                                       <td style={td}>{l.vatGroup}</td>
                                       <td style={{ ...td, ...right, fontWeight: 700 }}>{money(l.lineTotal)}</td>
                                     </tr>

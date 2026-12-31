@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import { localizeError } from "@/lib/i18n/localizeError";
 import { useTranslations, useLocale } from "next-intl";
@@ -67,7 +68,7 @@ interface OrderMessage {
 }
 
 function formatPrice(amount: number): string {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(amount) + "₫";
+  return fmtAmount(amount);
 }
 
 function formatDate(dateString: string, locale: string): string {
@@ -498,13 +499,13 @@ export default function OrderDetailPage({
                       <tr key={line.id} style={{ borderBottom: "1px solid var(--color-gray-200)" }}>
                         <td style={{ padding: "0.625rem 1.25rem", fontFamily: "monospace", fontSize: "0.75rem", fontWeight: 600 }}>{line.sap_item_code}</td>
                         <td style={{ padding: "0.625rem 1.25rem", fontWeight: 600 }}>{line.item_name}</td>
-                        <td style={{ padding: "0.625rem 1.25rem", textAlign: "center", whiteSpace: "nowrap" }}><span style={{ fontWeight: 600 }}>{line.quantity}</span> {line.uom}</td>
+                        <td style={{ padding: "0.625rem 1.25rem", textAlign: "center", whiteSpace: "nowrap" }}><span style={{ fontWeight: 600 }}>{fmtNum(line.quantity)}</span> {line.uom}</td>
                         {hasAnyAdjustment && (
                           <td style={{ padding: "0.625rem 1.25rem", textAlign: "center" }}>
                             {adjusted ? (
                               <div>
                                 <div style={{ fontWeight: 700, whiteSpace: "nowrap", color: line.customer_confirm_status === "rejected" ? "#DC2626" : "#D97706" }}>
-                                  {line.confirm_qty} {line.uom}
+                                  {fmtNum(line.confirm_qty)} {line.uom}
                                 </div>
                                 {line.customer_confirm_status === "pending" && isEditable ? (
                                   <div style={{ display: "flex", gap: "0.25rem", justifyContent: "center", marginTop: "0.25rem" }}>

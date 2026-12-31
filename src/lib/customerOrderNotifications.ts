@@ -1,3 +1,5 @@
+import { fmtAmount } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { hasPermission, homePathForKind, loadStaffSession, type RoleKind } from "@/lib/auth/adminSession";
@@ -46,10 +48,11 @@ export async function adminsInChargeOf(orderId: number): Promise<{ id: number; k
   return out;
 }
 
-const vnd = (n: unknown) => Math.round(Number(n) || 0).toLocaleString("vi-VN");
+const vnd = (n: unknown) => fmtAmount(Number(n) || 0);
 
 /** Notify the order's Admins in charge of one customer action. Returns how many were notified. */
 export async function notifyCustomerOrderEvent(orderId: number, kind: CustomerOrderEvent, opts: { actor?: string | null; detail?: string | null } = {}): Promise<number> {
+  await getThousandSeparator();
   const companyId = getCompanyId();
   const order = await queryOne<{ order_number: string; card: string | null; customer_name: string | null; grand_total: string | null }>(
     `SELECT o.order_number, COALESCE(o.sap_card_code, u.sap_card_code) AS card, o.customer_name, o.grand_total
@@ -70,7 +73,7 @@ export async function notifyCustomerOrderEvent(orderId: number, kind: CustomerOr
     order_remark_edited: `✎ Order ${order.order_number}: the customer changed the remark`,
     order_message: `💬 Message on order ${order.order_number}`,
   }[kind];
-  const body = [who, kind === "order_created" || kind === "order_edited" ? `Total ${vnd(order.grand_total)} ₫ (excl. VAT)` : null, opts.detail]
+  const body = [who, kind === "order_created" || kind === "order_edited" ? `Total ${vnd(order.grand_total)} (excl. VAT)` : null, opts.detail]
     .filter(Boolean).join(" · ");
 
   let count = 0;

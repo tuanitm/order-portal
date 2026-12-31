@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { styles, btn, Badge, LoadingOrEmpty } from "../../admin/adminUi";
 
@@ -33,7 +34,7 @@ interface Data {
   scope: { brands: string[] | null };
 }
 
-const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : Math.round(v).toLocaleString("en-US"));
+const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : fmtAmount(v));
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -277,8 +278,8 @@ export default function ArAgingPage() {
         {t && (
           <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "1rem", marginBottom: "1rem" }}>
-              <Tile title="Net AR not reconciled" value={money(t.balance)} hint={`${t.lines.toLocaleString("en-US")} lines · ₫`} />
-              <Tile title="Overdue (0 days +)" value={money(t.overdue)} hint="₫" tone={t.overdue > 0 ? "bad" : undefined} />
+              <Tile title="Net AR not reconciled" value={money(t.balance)} hint={`${fmtNum(t.lines)} lines`} />
+              <Tile title="Overdue (0 days +)" value={money(t.overdue)} tone={t.overdue > 0 ? "bad" : undefined} />
               <Tile title="Customers" value={String(t.customers)} hint={rows.length !== t.customers ? `${rows.length} shown` : "with open AR"} />
               <Tile title="Customers overdue" value={String(t.overdueCustomers)} tone={t.overdueCustomers ? "bad" : undefined} />
             </div>

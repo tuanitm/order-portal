@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { styles, btn, LoadingOrEmpty, Badge } from "../../admin/adminUi";
 import { useStaffBase } from "../../admin/layout";
@@ -102,7 +103,7 @@ export default function TransferRequestsPage() {
                         </td>
                         <td style={td}>{r.transfer_type ?? "—"}</td>
                         <td style={{ ...td, textAlign: "right" }}>{r.line_count}</td>
-                        <td style={{ ...td, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Number(r.total_qty ?? 0).toLocaleString("en-US")}</td>
+                        <td style={{ ...td, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{fmtNum(r.total_qty ?? 0)}</td>
                         <td style={{ ...td, maxWidth: 280, fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.comments}</td>
                         <td style={td}>
                           <Badge label={st.label} tone={st.tone} title={st.hint} />

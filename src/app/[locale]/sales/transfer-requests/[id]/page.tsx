@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum, groupTyped, typedToNumber } from "@/lib/numberFormat";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { createPortal } from "react-dom";
@@ -35,8 +36,9 @@ interface Detail {
 }
 
 const today = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-const n = (v: string) => (v.trim() === "" ? 0 : Number(v.replace(/,/g, "")));
-const qtyFmt = (v: number | null) => (v === null ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 3 }));
+/** A typed box (quantity, price, Disc %) → number, in the system number format. */
+const n = typedToNumber;
+const qtyFmt = (v: number | null) => (v === null ? "—" : fmtNum(v));
 const whsLabel = (w: Whs | undefined, code: string) => (w ? `${w.code}${w.name ? ` – ${w.name}` : ""}` : code);
 /** Default transfer type (U_IM_InvType) for a receiving warehouse: consignment (type 40) → 20 XKKGDL, else 10 XKVCNB. */
 const typeFor = (w: Whs | undefined) => (w?.type === "40" ? "20" : "10");
@@ -168,7 +170,7 @@ export default function TransferRequestPage() {
         shipToCode: d.ship_to_code ?? "", docDate: d.doc_date, fromWhs: d.from_whs, transitWhs: d.transit_whs ?? "", toWhs: d.to_whs, transferType: d.transfer_type ?? "10", comments: d.comments ?? "",
         invBuyer: d.inv_buyer ?? "", invName: d.inv_name ?? "", invTaxNo: d.inv_tax_no ?? "", invAddress: d.inv_address ?? "",
       });
-      setLines((j.lines as Detail["lines"]).map((l) => ({ key: keySeq++, itemCode: l.item_code, itemName: l.item_name ?? "", uom: l.uom, quantity: String(Number(l.quantity)), available: l.available })));
+      setLines((j.lines as Detail["lines"]).map((l) => ({ key: keySeq++, itemCode: l.item_code, itemName: l.item_name ?? "", uom: l.uom, quantity: fmtNum(l.quantity, { maxDecimals: 6 }), available: l.available })));
       // Keep the saved invoice fields — only a draft saved before they existed gets SAP's defaults.
       if (d.status === "draft") loadShipTos(d.sap_card_code, d.ship_to_code, !(d.inv_buyer || d.inv_name || d.inv_tax_no || d.inv_address));
     } catch (e) {
@@ -212,7 +214,7 @@ export default function TransferRequestPage() {
   const addItem = (it: Item) => {
     setLines((ls) => {
       const at = ls.findIndex((l) => l.itemCode === it.itemCode);
-      if (at >= 0) return ls.map((l, i) => (i === at ? { ...l, quantity: String(n(l.quantity) + 1) } : l));
+      if (at >= 0) return ls.map((l, i) => (i === at ? { ...l, quantity: fmtNum(n(l.quantity) + 1, { maxDecimals: 6 }) } : l));
       return [...ls, { key: keySeq++, itemCode: it.itemCode, itemName: it.itemName, uom: it.uom, quantity: "1", available: it.available }];
     });
   };
@@ -279,8 +281,8 @@ export default function TransferRequestPage() {
           const it = byCode.get(p.code.toUpperCase());
           if (!it) { issues.push(`Row ${p.row} (${p.code}): ${rejected[p.code.toUpperCase()] ?? "not available"}`); continue; }
           const at = next.findIndex((l) => l.itemCode === it.itemCode);
-          if (at >= 0) next[at] = { ...next[at], quantity: String(n(next[at].quantity) + p.qty), available: it.available };
-          else next.push({ key: keySeq++, itemCode: it.itemCode, itemName: it.itemName, uom: it.uom, quantity: String(p.qty), available: it.available });
+          if (at >= 0) next[at] = { ...next[at], quantity: fmtNum(n(next[at].quantity) + p.qty, { maxDecimals: 6 }), available: it.available };
+          else next.push({ key: keySeq++, itemCode: it.itemCode, itemName: it.itemName, uom: it.uom, quantity: fmtNum(p.qty, { maxDecimals: 6 }), available: it.available });
           added++;
         }
         if (next.length > 300) throw new Error(`At most 300 lines per Transfer Request — this would make ${next.length}.`);
@@ -547,7 +549,7 @@ export default function TransferRequestPage() {
                           {editable ? (
                             <input style={{ ...input, textAlign: "right", padding: "0.3rem 0.5rem", borderColor: qty <= 0 || over ? "#F87171" : undefined }} inputMode="decimal" value={l.quantity}
                               title={over ? `Only ${qtyFmt(l.available)} available in ${h.fromWhs}` : undefined}
-                              onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(/[^\d.]/g, "") })} />
+                              onChange={(e) => setLine(l.key, { quantity: groupTyped(e.target.value) })} />
                           ) : <div style={{ ...right, fontWeight: 700 }}>{qtyFmt(qty)}</div>}
                         </td>
                         <td style={td}>

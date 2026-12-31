@@ -1,3 +1,5 @@
+import { getThousandSeparator } from "@/lib/numberFormatServer";
+import { fmtNum } from "@/lib/numberFormat";
 import { backDateError, getAllowBackDate } from "@/lib/backDate";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId, isFillOwnerEnabled } from "@/lib/config";
@@ -498,6 +500,7 @@ export interface SavedReturnRequest { id: number; docNumber: string; brandCode: 
  */
 export async function saveReturnRequest(session: AdminSession, id: number | null, input: ReturnRequestInput): Promise<SavedReturnRequest[]> {
   guard(session);
+  await getThousandSeparator(); // for the quantities in error messages
   const companyId = getCompanyId();
   let existing: ReturnRequestRow | null = null;
   if (id !== null) {
@@ -559,7 +562,7 @@ export async function saveReturnRequest(session: AdminSession, id: number | null
       const total = (perBaseLine.get(key) ?? 0) + quantity;
       perBaseLine.set(key, total);
       if (total > src.returnable + 1e-6) {
-        throw new ReturnRequestError(`${at}: ${src.itemCode} — returning ${total} but only ${src.returnable} of ${src.quantity} on ${inv.docNo ?? inv.docNum} can still be returned${src.returnedElsewhere ? ` (${src.returnedElsewhere} already on other return requests)` : ""}`);
+        throw new ReturnRequestError(`${at}: ${src.itemCode} — returning ${fmtNum(total)} but only ${fmtNum(src.returnable)} of ${fmtNum(src.quantity)} on ${inv.docNo ?? inv.docNum} can still be returned${src.returnedElsewhere ? ` (${fmtNum(src.returnedElsewhere)} already on other return requests)` : ""}`);
       }
       const vat = (l.vatGroup ?? "").trim() || src.vatGroup;
       return {
@@ -663,7 +666,8 @@ export async function changeReturnStatus(session: AdminSession, id: number, acti
     if (!detail.lines.length) throw new ReturnRequestError("Add at least one line");
     // Quantities against the invoices again (another request may have been submitted since).
     const over = detail.lines.find((l) => l.base_doc_entry && num(l.quantity) > num(l.base_qty) - num(l.returned_elsewhere) + 1e-6);
-    if (over) throw new ReturnRequestError(`${over.item_code}: only ${num(over.base_qty) - num(over.returned_elsewhere)} can still be returned from ${over.base_doc_no ?? over.base_doc_num} — change the quantity first`, 409);
+    if (over) await getThousandSeparator();
+    if (over) throw new ReturnRequestError(`${over.item_code}: only ${fmtNum(num(over.base_qty) - num(over.returned_elsewhere))} can still be returned from ${over.base_doc_no ?? over.base_doc_num} — change the quantity first`, 409);
     if (detail.doc.sap_doc_entry) throw new ReturnRequestError(`Already in SAP as Return Request ${detail.doc.sap_doc_no ?? detail.doc.sap_doc_num}`, 409);
     await pushToSap(session, detail.doc, detail.lines);
     return "submitted";

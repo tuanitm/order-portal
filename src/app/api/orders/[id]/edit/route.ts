@@ -1,3 +1,4 @@
+import { fmtAmount } from "@/lib/numberFormat";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { audited, logAuditEvent } from "@/lib/auditLog";
@@ -69,7 +70,7 @@ async function PUTHandler(request: NextRequest, { params }: { params: Promise<{ 
     notifyCustomerOrder(order.id, "order_edited", {
       actor: who,
       detail: [result.added?.length ? `added ${result.added.join(", ")}` : null, result.removed?.length ? `removed ${result.removed.join(", ")}` : null,
-        result.previousTotal !== result.grandTotal ? `was ${Math.round(Number(result.previousTotal) || 0).toLocaleString("vi-VN")} ₫` : null].filter(Boolean).join(" · ") || null,
+        result.previousTotal !== result.grandTotal ? `was ${fmtAmount(Number(result.previousTotal) || 0)}` : null].filter(Boolean).join(" · ") || null,
     });
     await logAuditEvent({
       actorType: "customer", actorId: user.id, actorLabel: user.email || user.fullName, action: "order_edit_full", entityType: "order", entityId: order.id,

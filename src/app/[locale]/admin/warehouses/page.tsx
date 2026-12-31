@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import { styles, btn, SyncButton, Toggle, LoadingOrEmpty } from "../adminUi";
 import { useAdminSession } from "../layout";
@@ -26,11 +27,11 @@ interface StockRow {
 }
 
 function formatQty(v: string) {
-  return new Intl.NumberFormat("vi-VN").format(Number(v));
+  return fmtNum(v);
 }
 
 function formatShelfLife(v: string | null) {
-  return v === null ? "—" : `${Number(v).toFixed(1)}%`;
+  return v === null ? "—" : `${fmtNum(v, { minDecimals: 1, maxDecimals: 1 })}%`;
 }
 
 export default function WarehousesPage() {

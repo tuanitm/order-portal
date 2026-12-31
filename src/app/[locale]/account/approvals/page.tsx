@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount } from "@/lib/numberFormat";
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { NewBadge, NOTIFICATIONS_EVENT } from "../../admin/StaffInbox";
 import { styles, btn, Badge, LoadingOrEmpty } from "../../admin/adminUi";
@@ -34,7 +35,7 @@ interface Result {
   options: { brands: string[] | null; creators: { code: string; name: string | null }[] };
 }
 
-const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : Math.round(v).toLocaleString("en-US"));
+const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : fmtAmount(v));
 const fmtDate = (d: string | null) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : "—");
 const STATUS_LABEL: Record<Row["status"], { label: string; tone: "warning" | "success" | "error" }> = {
   pending: { label: "Pending", tone: "warning" }, approved: { label: "Approved", tone: "success" }, rejected: { label: "Not approved", tone: "error" },
@@ -313,7 +314,7 @@ export default function ApprovalQueuePage() {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "1rem", marginBottom: "1.25rem" }}>
           <Tile title={applied.status === "all" ? "Sales Orders" : STATUS_LABEL[applied.status].label} value={String(rows.length)} hint={rows.length >= 500 ? "first 500 — narrow the filters" : undefined} />
           {applied.status === "pending" && <Tile title={`Waiting for you${data?.me ? `(${data.me})` : ""}`} value={String(kpi.mine)} tone={kpi.mine ? "warn" : undefined} />}
-          <Tile title="Value (incl. tax)" value={money(kpi.value)} hint="₫" />
+          <Tile title="Value (incl. tax)" value={money(kpi.value)} />
           <Tile title="Customers with overdue invoices" value={String(kpi.overdueCustomers)} tone={kpi.overdueCustomers ? "bad" : undefined} />
           <Tile title="Customers over credit limit" value={String(kpi.overLimit)} tone={kpi.overLimit ? "bad" : undefined} />
         </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { styles, btn, LoadingOrEmpty } from "../adminUi";
 import { useFloatingScroll, useColumnWidths, resizableTh } from "../tableTools";
@@ -40,8 +41,8 @@ const DEFAULT_WIDTH: Record<string, number> = {
 };
 const NUMERIC_KEYS = new Set(["QtySale", "QtyPromo", "BasePrice", "StdDisc", "CtDisc", "PromoDisc", "TaxRate", "SalesPrice", "SalesAmt", "FOCPrice", "FOCAmt"]);
 
-const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : Math.round(v).toLocaleString("en-US"));
-const num = (v: number) => (Number.isInteger(v) ? v.toLocaleString("en-US") : v.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : fmtAmount(v));
+const num = (v: number) => fmtNum(v, { maxDecimals: 2 });
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const label: CSSProperties = { fontSize: "0.6875rem", fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--text-tertiary, #94A3B8)" };
 /** "2026-11-20…" → "20/11/2026"; other text as is. */
@@ -196,11 +197,11 @@ export default function SalesDetailPage() {
 
         {t && (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "1rem", marginBottom: "1rem" }}>
-            <Tile title="Sales amount" value={money(t.salesAmt)} hint="₫ (excl. VAT)" />
+            <Tile title="Sales amount" value={money(t.salesAmt)} hint="excl. VAT" />
             <Tile title="Qty sale" value={num(t.qtySale)} hint={t.qtyPromo ? `+ ${num(t.qtyPromo)} promo` : undefined} />
-            <Tile title="FOC amount" value={money(t.focAmt)} hint="₫" />
-            <Tile title="Documents" value={t.docs.toLocaleString("en-US")} hint={`${t.lines.toLocaleString("en-US")} lines`} />
-            <Tile title="Customers" value={t.customers.toLocaleString("en-US")} />
+            <Tile title="FOC amount" value={money(t.focAmt)} />
+            <Tile title="Documents" value={num(t.docs)} hint={`${num(t.lines)} lines`} />
+            <Tile title="Customers" value={num(t.customers)} />
           </div>
         )}
 
@@ -213,12 +214,12 @@ export default function SalesDetailPage() {
                   {data.brands.map((b) => (
                     <tr key={b.brand} style={{ cursor: "pointer" }} title="Show only this brand" onClick={() => run({ ...f, brand: b.brand === "—" ? "" : b.brand })}>
                       <td style={{ ...styles.td, padding: "0.4rem 0.75rem", fontWeight: 700 }}>{b.brand}{b.name ? <span style={{ fontWeight: 400, color: "var(--text-secondary, #64748B)" }}> — {b.name}</span> : null}</td>
-                      <td style={{ ...styles.td, padding: "0.4rem 0.75rem", textAlign: "right" }}>{b.lines.toLocaleString("en-US")}</td>
+                      <td style={{ ...styles.td, padding: "0.4rem 0.75rem", textAlign: "right" }}>{num(b.lines)}</td>
                       <td style={{ ...styles.td, padding: "0.4rem 0.75rem", textAlign: "right" }}>{num(b.qtySale)}</td>
                       <td style={{ ...styles.td, padding: "0.4rem 0.75rem", textAlign: "right" }}>{num(b.qtyPromo)}</td>
                       <td style={{ ...styles.td, padding: "0.4rem 0.75rem", textAlign: "right", fontWeight: 700 }}>{money(b.salesAmt)}</td>
                       <td style={{ ...styles.td, padding: "0.4rem 0.75rem", textAlign: "right" }}>{money(b.focAmt)}</td>
-                      <td style={{ ...styles.td, padding: "0.4rem 0.75rem", textAlign: "right" }}>{data.totals.salesAmt ? `${((b.salesAmt / data.totals.salesAmt) * 100).toFixed(1)}%` : "—"}</td>
+                      <td style={{ ...styles.td, padding: "0.4rem 0.75rem", textAlign: "right" }}>{data.totals.salesAmt ? `${fmtNum((b.salesAmt / data.totals.salesAmt) * 100, { minDecimals: 1, maxDecimals: 1 })}%` : "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -239,7 +240,7 @@ export default function SalesDetailPage() {
                 Reset column widths
               </button>
               <span style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748B)" }}>
-                {rows.length.toLocaleString("en-US")} line(s) shown{data.truncated ? ` — first ${data.maxRows.toLocaleString("en-US")} of ${data.totals.lines.toLocaleString("en-US")}; Export Excel has all` : ""}
+                {num(rows.length)} line(s) shown{data.truncated ? ` — first ${num(data.maxRows)} of ${num(data.totals.lines)}; Export Excel has all` : ""}
               </span>
             </div>
           )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import logo from "@/app/icon.png";
@@ -182,7 +183,7 @@ export default function Navbar() {
             </svg>
             {totalItems > 0 && (
               <span className="navbar__cart-badge" id="cart-badge">
-                {totalItems}
+                {fmtNum(totalItems)}
               </span>
             )}
           </button>

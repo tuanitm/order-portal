@@ -1,3 +1,5 @@
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { queryPricedProducts, type PricingContext } from "@/lib/pricing/productPricing";
@@ -254,6 +256,7 @@ async function sapListPrices(order: OrderForChecks, codes: string[]): Promise<Ma
 const channelPrice = (afterPeriod: number, periodPct: number) => (periodPct >= 100 ? afterPeriod : afterPeriod / (1 - periodPct / 100));
 
 export async function runApprovalChecks(order: OrderForChecks, ar: ArSummary | null): Promise<CheckResult[]> {
+  await getThousandSeparator();
   const lines = order.sapLines ?? await query<OrderLineRow[]>(
     `SELECT id, sap_item_code, item_name, quantity, base_unit_price, unit_price, is_gift_line, source_line_id,
             period_disc_pct, contract_disc_pct, promo_disc_pct, promotion_code, promotion_name,
@@ -405,7 +408,7 @@ function promotionCheck(sold: OrderLineRow[], gifts: OrderLineRow[], pricing: Ma
   /** Ratio cell of a buying item: its free items' rules, with the bought qty. */
   const buyRatio = (l: OrderLineRow, its: OrderLineRow[]) => {
     const texts = [...new Set(its.map((g) => ruleOf(g, l).text).filter(Boolean))];
-    return texts.length ? `${texts.join(" · ")} (buy ${r2(n(l.quantity))})` : "—";
+    return texts.length ? `${texts.join(" · ")} (buy ${fmtNum(n(l.quantity), { maxDecimals: 2 })})` : "—";
   };
   const giftsOf = new Map<number, OrderLineRow[]>();
   const unpaired: OrderLineRow[] = [];
@@ -419,10 +422,10 @@ function promotionCheck(sold: OrderLineRow[], gifts: OrderLineRow[], pricing: Ma
     const allowedQty = src && rule ? freeQtyFor(src.quantity, rule.buyQty, rule.giveQty) : null;
     const st: CheckStatus = src && !p ? "error" : allowedQty === null ? "fail" : g.quantity <= allowedQty ? "pass" : "fail";
     const until = src && !p ? "not in portal catalog" : allowedQty === null ? "not valid today"
-      : untilDate(rule?.validTo ?? program?.validTo) + (g.quantity <= allowedQty ? "" : ` (valid ${allowedQty} free)`);
+      : untilDate(rule?.validTo ?? program?.validTo) + (g.quantity <= allowedQty ? "" : ` (valid ${fmtNum(allowedQty)} free)`);
     rows.push({
       item: `↳ 🎁 ${g.sap_item_code}`, name: g.item_name, type: "free item", program: g.giveaway_promotion_code || g.giveaway_promotion_name,
-      disc: "—", ratio: r ? `${r} (free ${r2(n(g.quantity))})` : `${r2(n(g.quantity))} free`, until, _status: st,
+      disc: "—", ratio: r ? `${r} (free ${fmtNum(n(g.quantity), { maxDecimals: 2 })})` : `${fmtNum(n(g.quantity), { maxDecimals: 2 })} free`, until, _status: st,
     });
   };
   for (const l of sold) {
@@ -489,4 +492,4 @@ function arCheck(ar: ArSummary | null): CheckResult {
       : status === "warn" ? "Customer has open items that aren't overdue (or payments not yet reconciled) — note them and continue." : undefined);
 }
 
-const fmt = (v: number) => `${Math.round(v).toLocaleString("en-US")} ₫`;
+const fmt = (v: number) => `${fmtAmount(v)}`;

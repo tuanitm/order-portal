@@ -1,3 +1,5 @@
+import { fmtAmount } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import { cleanRefNo, refNoReady, REF_NO_MIGRATION_HINT } from "@/lib/refNo";
 import { cleanInvRemark, invRemarkReady, INV_REMARK_MIGRATION_HINT } from "@/lib/orderInvRemark";
 import { getPool, query, queryOne } from "@/lib/db/connection";
@@ -255,6 +257,7 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
   pricer: EditPricer;
   staff?: AdminSession;
 }): Promise<OrderEditResult> {
+  await getThousandSeparator(); // for editNote
   const mode: EditMode = opts.staff ? "staff" : "customer";
   const lock = fullEditLock(order, mode);
   if (lock) throw new OrderEditError(`${lock} — it can no longer be edited here`, 409);
@@ -446,14 +449,12 @@ export async function saveOrderEdit(order: EditableOrder, input: OrderEditInput,
   };
 }
 
-const vnd = (v: number) => `${new Intl.NumberFormat("vi-VN").format(Math.round(v))}₫`;
-
 /** The note left in the order's message thread after an edit (so the other side sees what changed). */
 export function editNote(r: OrderEditResult, who: string, lang: "vi" | "en" = "vi"): string {
   const vi = lang === "vi";
   const parts = [
     vi ? `✎ Đơn hàng đã được ${who} chỉnh sửa.` : `✎ Order edited by ${who}.`,
-    `${vi ? "Tổng tiền" : "Total"}: ${vnd(r.previousTotal)} → ${vnd(r.grandTotal)}`,
+    `${vi ? "Tổng tiền" : "Total"}: ${fmtAmount(r.previousTotal)} → ${fmtAmount(r.grandTotal)}`,
     r.added.length ? `${vi ? "Thêm" : "Added"}: ${r.added.join(", ")}` : "",
     r.removed.length ? `${vi ? "Bỏ" : "Removed"}: ${r.removed.join(", ")}` : "",
     vi ? "Giá, chiết khấu và khuyến mãi đã được tính lại theo thiết lập hiện tại." : "Prices, discounts and promotions were recalculated with today's setup.",

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useEffect, useState, type CSSProperties } from "react";
 import { styles, btn } from "../adminUi";
 
@@ -230,7 +231,7 @@ export default function EditOrderDialog({
                       <div key={g.id} style={{ fontSize: "0.7rem", color: "#065F46" }}>🎁 {g.sap_item_code} — free qty follows this quantity</div>
                     ))}
                   </td>
-                  <td style={{ ...styles.td, textAlign: "right" }}>{l.quantity}</td>
+                  <td style={{ ...styles.td, textAlign: "right" }}>{fmtNum(l.quantity)}</td>
                   <td style={{ ...styles.td, textAlign: "right" }}>
                     <input
                       inputMode="numeric"

@@ -1,12 +1,13 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useTranslations } from "next-intl";
 import { useCart, calculateFreeQty, calculateExtraFreeQty, getCartLineKey, type CartItem } from "@/hooks/useCart";
 import { Link } from "@/i18n/navigation";
 import QtyInput from "@/components/common/QtyInput";
 
 function formatPrice(amount: number): string {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(amount) + "₫";
+  return fmtAmount(amount);
 }
 
 /**
@@ -28,14 +29,14 @@ function FreeGiftLine({ item }: { item: CartItem }) {
   return (
     <>
       {extraQty > 0 && (
-        <div className="cart-item__free-gift">🎁 {t.rich("cart.freeGiftSame", { qty: extraQty, ...boldRed })}</div>
+        <div className="cart-item__free-gift">🎁 {t.rich("cart.freeGiftSame", { qty: fmtNum(extraQty), ...boldRed })}</div>
       )}
       {freeQty > 0 && (
         <div className="cart-item__free-gift">
           🎁{" "}
           {isSameItem
-            ? t.rich("cart.freeGiftSame", { qty: freeQty, ...boldRed })
-            : t.rich("cart.freeGift", { qty: freeQty, item: item.promoGiveItemName || item.promoGiveItemCode || "", ...boldRed })}
+            ? t.rich("cart.freeGiftSame", { qty: fmtNum(freeQty), ...boldRed })
+            : t.rich("cart.freeGift", { qty: fmtNum(freeQty), item: item.promoGiveItemName || item.promoGiveItemCode || "", ...boldRed })}
         </div>
       )}
     </>

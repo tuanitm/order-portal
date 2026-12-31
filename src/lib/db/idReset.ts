@@ -1,3 +1,5 @@
+import { getThousandSeparator } from "@/lib/numberFormatServer";
+import { fmtNum } from "@/lib/numberFormat";
 import type { PoolConnection } from "mysql2/promise";
 import { getPool } from "@/lib/db/connection";
 import { withTableLocks, busyTables } from "@/lib/db/tableLock";
@@ -226,7 +228,8 @@ export async function resetIdsAfterSync(table: ResettableTable): Promise<string>
       conn.release();
     }
     const thresholdId = Math.floor((limit * POST_SYNC_RESET_THRESHOLD_PCT) / 100);
-    if (maxId < thresholdId) return `not needed (max id ${maxId.toLocaleString("en-US")})`;
+    if (maxId < thresholdId) await getThousandSeparator();
+    if (maxId < thresholdId) return `not needed (max id ${fmtNum(maxId)})`;
 
     const r = await resetTableIds(table);
     return `ids 1..${r.newMaxId} (was max ${r.oldMaxId})`;

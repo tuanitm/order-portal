@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import { styles, SyncButton, LoadingOrEmpty, Toggle } from "../adminUi";
 import { useAdminSession } from "../layout";
@@ -98,7 +99,7 @@ export default function SapCustomersPage() {
           <div>
             <h1 style={styles.title}>SAP Customers</h1>
             <p style={styles.subtitle}>
-              {total} customers cached. Scoped to customer groups in the database.
+              {fmtNum(total)} customers cached. Scoped to customer groups in the database.
               Double-click a column header to sort. Untick <strong>Enable</strong> to block a customer from signing
               in or placing orders — they&apos;ll be shown a message to contact Admin at 0908404678.
             </p>

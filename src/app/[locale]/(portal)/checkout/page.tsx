@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect } from "react";
 import { localizeError } from "@/lib/i18n/localizeError";
 import { useTranslations, useLocale } from "next-intl";
@@ -7,7 +8,7 @@ import { useCart, calculateFreeQty, calculateExtraFreeQty, getCartLineKey } from
 import { Link } from "@/i18n/navigation";
 
 function formatPrice(amount: number): string {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(amount) + "₫";
+  return fmtAmount(amount);
 }
 
 interface OrderLine {
@@ -98,7 +99,7 @@ export default function CheckoutPage() {
 
   // "Buy item / give item, line by line" — a buy-give promo's free quantity
   // (recalculated live from cart quantity, see calculateFreeQty) shows as
-  // its own line at 0₫, right under the paid item it came from.
+  // its own line at 0, right under the paid item it came from.
   const orderLines: OrderLine[] = items.flatMap((item) => {
     // Two cart lines can share a sapItemCode now (same selling item, a
     // different free-item choice each) — see getCartLineKey — so the
@@ -481,7 +482,7 @@ export default function CheckoutPage() {
                       )}
                     </div>
                     <div style={{ color: "var(--text-tertiary)", fontSize: "0.75rem" }}>
-                      {line.quantity} × {formatPrice(line.unitPrice)}
+                      {fmtNum(line.quantity)} × {formatPrice(line.unitPrice)}
                     </div>
                   </div>
                   <div style={{ fontWeight: 600, whiteSpace: "nowrap", marginLeft: "0.75rem", color: line.isGift ? "var(--color-success)" : undefined }}>

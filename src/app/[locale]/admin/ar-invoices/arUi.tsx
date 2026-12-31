@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount } from "@/lib/numberFormat";
 import { Badge } from "../adminUi";
 
 /** Shared bits of the AR Invoice screens. */
@@ -19,7 +20,7 @@ export function ArStatusBadge({ status }: { status: string }) {
 }
 
 export const money = (v: number | string | null | undefined) =>
-  v === null || v === undefined || v === "" ? "—" : Math.round(Number(v)).toLocaleString("en-US");
+  v === null || v === undefined || v === "" ? "—" : fmtAmount(v);
 
 /** "2026-11-24" → "24/11/2026". */
 export const dmy = (v: string | null | undefined) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : v ?? "—");

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import { styles, btn, Badge, SyncButton, LoadingOrEmpty } from "../adminUi";
 
@@ -45,7 +46,7 @@ interface ShelfLifeRow {
 }
 
 function formatPrice(v: string) {
-  return new Intl.NumberFormat("vi-VN").format(Number(v)) + "₫";
+  return fmtNum(v);
 }
 
 export default function ContractDiscountsPage() {
@@ -177,7 +178,7 @@ export default function ContractDiscountsPage() {
                         <br />
                         <span style={{ fontFamily: "monospace" }}>{a.u_code_item}</span> {a.u_name_item ? `— ${a.u_name_item}` : ""}
                       </td>
-                      <td style={styles.td}>{a.u_base_disc_pct ? `${a.u_base_disc_pct}%` : "—"}</td>
+                      <td style={styles.td}>{a.u_base_disc_pct ? `${fmtNum(a.u_base_disc_pct, { maxDecimals: 4 })}%` : "—"}</td>
                       <td style={{ ...styles.td, fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)" }}>
                         {a.u_valid_from?.slice(0, 10) || "…"} → {a.u_valid_to?.slice(0, 10) || "…"}
                       </td>
@@ -235,7 +236,7 @@ export default function ContractDiscountsPage() {
                         <td style={{ ...styles.td, fontFamily: "monospace", fontSize: "0.75rem" }}>{d.sap_item_code}</td>
                         <td style={styles.td}>{d.item_name_vi || "—"}</td>
                         <td style={styles.td}>{formatPrice(d.special_price)}</td>
-                        <td style={styles.td}>{d.discount_percent ? `${d.discount_percent}%` : "—"}</td>
+                        <td style={styles.td}>{d.discount_percent ? `${fmtNum(d.discount_percent, { maxDecimals: 4 })}%` : "—"}</td>
                         <td style={{ ...styles.td, fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)" }}>
                           {d.valid_from || "…"} → {d.valid_to || "…"}
                         </td>
@@ -291,7 +292,7 @@ export default function ContractDiscountsPage() {
                         {r.item_group_name ? ` — ${r.item_group_name}` : ""}
                       </td>
                       <td style={styles.td}>
-                        {r.shelf_life_from ?? "—"}% → {r.shelf_life_to ?? "—"}%
+                        {fmtNum(r.shelf_life_from) || "—"}% → {fmtNum(r.shelf_life_to) || "—"}%
                       </td>
                       <td style={{ ...styles.td, fontSize: "0.75rem", color: "var(--text-tertiary, #94A3B8)" }}>
                         {r.valid_from?.slice(0, 10) || "…"} → {r.valid_to?.slice(0, 10) || "…"}

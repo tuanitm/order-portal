@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import { styles, btn, SyncButton, Toggle, LoadingOrEmpty } from "../adminUi";
 import { useAdminSession } from "../layout";
@@ -55,7 +56,7 @@ interface SpecialDiscountRow {
 
 function formatPrice(v: string | null) {
   if (v === null) return "—";
-  return new Intl.NumberFormat("vi-VN").format(Number(v)) + "₫";
+  return fmtNum(v);
 }
 
 export default function PriceListsPage() {
@@ -364,7 +365,7 @@ export default function PriceListsPage() {
                           <td style={styles.td}>{r.item_name_vi || r.item_name_en || "—"}</td>
                           <td style={styles.td}>{r.uom || "—"}</td>
                           <td style={styles.td}>{formatPrice(r.base_price)}</td>
-                          <td style={styles.td}>{r.discount_percent ? `${Number(r.discount_percent).toFixed(4)}%` : "—"}</td>
+                          <td style={styles.td}>{r.discount_percent ? `${fmtNum(r.discount_percent, { minDecimals: 4, maxDecimals: 4 })}%` : "—"}</td>
                           <td style={{ ...styles.td, fontWeight: 600 }}>{formatPrice(r.special_price)}</td>
                           <td style={styles.td}>{r.date_from?.slice(0, 10) || "—"}</td>
                           <td style={styles.td}>{r.date_to?.slice(0, 10) || "open-ended"}</td>
@@ -423,7 +424,7 @@ export default function PriceListsPage() {
                           <td style={{ ...styles.td, fontFamily: "monospace", fontSize: "0.75rem" }}>{r.sap_item_code}</td>
                           <td style={styles.td}>{r.item_name_vi || r.item_name_en || "—"}</td>
                           <td style={styles.td}>{formatPrice(r.special_price)}</td>
-                          <td style={styles.td}>{r.discount_percent ? `${Number(r.discount_percent).toFixed(2)}%` : "—"}</td>
+                          <td style={styles.td}>{r.discount_percent ? `${fmtNum(r.discount_percent, { minDecimals: 2, maxDecimals: 2 })}%` : "—"}</td>
                           <td style={styles.td}>{r.valid_from?.slice(0, 10) || "—"}</td>
                           <td style={styles.td}>{r.valid_to?.slice(0, 10) || "open-ended"}</td>
                           <td style={{ ...styles.td, color: "var(--text-tertiary, #94A3B8)", fontSize: "0.75rem" }}>

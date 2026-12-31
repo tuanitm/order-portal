@@ -1110,6 +1110,8 @@ CREATE TABLE IF NOT EXISTS sync_schedule_settings (
   -- Settings → "SO AR RR back date": off = SO / AR Invoice / Return Request dates
   -- can't be before today (src/lib/backDate.ts, scripts/migrate_back_date.mjs).
   allow_back_date BOOLEAN NOT NULL DEFAULT FALSE,
+  -- Settings → "Number thousand separator": , . space or ' (src/lib/numberFormat.ts, scripts/migrate_thousand_separator.mjs).
+  thousand_separator VARCHAR(1) NOT NULL DEFAULT ',',
   notif_last_wdd_code INT NULL,  -- last SAP approval request (OWDD) the notification poller has seen
   last_run_at TIMESTAMP NULL,
   last_run_status ENUM('success', 'partial', 'failed') NULL,

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, type CSSProperties, type KeyboardEvent } from "react";
 import { cleanOrderEmails } from "@/lib/orderEmail";
 import { useBackDate } from "../useBackDate";
@@ -109,9 +110,9 @@ let uidSeq = 0;
 const newUid = () => `l${++uidSeq}`;
 const programKey = (code: string, promotionCode: string | null, giveawayKey: string | null, reasonCode?: string | null) =>
   isFoc(reasonCode) ? `${code.toUpperCase()}|FOC:${reasonCode}` : `${code.toUpperCase()}|${promotionCode ?? ""}|${giveawayKey ?? ""}|${reasonCode ?? ""}`;
-const money = (v: number) => new Intl.NumberFormat("vi-VN").format(Math.round(v)) + "₫";
-const num = (v: number | null | undefined) => (v == null ? "—" : new Intl.NumberFormat("vi-VN").format(v));
-const pct = (v: number) => (v ? `${Number(v.toFixed(2))}%` : "—");
+const money = (v: number) => fmtAmount(v);
+const num = (v: number | null | undefined) => (v == null ? "—" : fmtNum(v));
+const pct = (v: number) => (v ? `${fmtNum(v, { maxDecimals: 2 })}%` : "—");
 const itemName = (p: ProductWithPricing) => p.itemNameVi || p.itemNameEn || p.sapItemCode;
 
 // ── Import Excel — same template / columns as the storefront's Excel Import ──
@@ -244,7 +245,7 @@ const dropdown: CSSProperties = {
  * only offered when the name really is cut off.
  */
 /**
- * Whole-number amount box shown with thousand separators (vi-VN: 1.234.567) while typing —
+ * Whole-number amount box shown with the system thousand separator while typing —
  * FOC Price / FOC Total. The caret keeps its place counted from the right end.
  */
 function AmountInput({ value, onChange, disabled, title, style }: {
@@ -252,7 +253,7 @@ function AmountInput({ value, onChange, disabled, title, style }: {
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const fromEnd = useRef<number | null>(null);
-  const shown = new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.round(value || 0)));
+  const shown = fmtAmount(Math.max(0, value || 0));
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && fromEnd.current != null && document.activeElement === el) {
@@ -899,7 +900,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
     }
     if (overStock.length > 0 && !confirm(
       `${overStock.length} line(s) order more than the available quantity in ${warehouse}:\n` +
-      overStock.map((x) => `• ${x.p.sapItemCode}: ${x.st.qty} > ${x.p.availableQty}${x.st.own > 0 ? ` (incl. ${x.st.own} held by this order's SAP Sales Order)` : ""}`).join("\n") +
+      overStock.map((x) => `• ${x.p.sapItemCode}: ${num(x.st.qty)} > ${num(x.p.availableQty)}${x.st.own > 0 ? ` (incl. ${num(x.st.own)} held by this order's SAP Sales Order)` : ""}`).join("\n") +
       "\n\nCreate the order anyway?"
     )) return;
     setSaving(true);
@@ -1247,7 +1248,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <span title={itemName(p)} style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: isMobile ? "normal" : "nowrap" }}>{itemName(p)}</span>
                             <span style={{ ...hint, marginTop: 0 }}>
                               Avail {num(p.availableQty)} {p.uom}
-                              {p.promotionOptions.length > 0 && p.promoDiscPct > 0 ? ` · 🏷 ${p.promoDiscPct}%` : ""}
+                              {p.promotionOptions.length > 0 && p.promoDiscPct > 0 ? ` · 🏷 ${num(p.promoDiscPct)}%` : ""}
                               {p.giveawayOptions.length > 0 ? ` · 🎁 ${p.giveawayOptions.length} gift program${p.giveawayOptions.length > 1 ? "s" : ""}` : ""}
                               {inOrder ? " · already on the order (+1)" : ""}
                             </span>
@@ -1328,7 +1329,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                 icon="🏷"
                                 value={line.promotionCode ?? ""}
                                 onChange={(key) => updateLine(line.uid, { promotionCode: key || null })}
-                                options={p.promotionOptions.map((o) => ({ key: o.code ?? "", short: `${o.code ?? "—"} · ${Number(o.pct)}%${promoMinLabel(o)}`, full: o.name || o.code || "" }))}
+                                options={p.promotionOptions.map((o) => ({ key: o.code ?? "", short: `${o.code ?? "—"} · ${num(o.pct)}%${promoMinLabel(o)}`, full: o.name || o.code || "" }))}
                               />
                             )}
                             {p.giveawayOptions.length > 0 && (
@@ -1338,7 +1339,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                 onChange={(key) => updateLine(line.uid, { giveawayKey: key })}
                                 options={p.giveawayOptions.map((o) => ({
                                   key: giveawayKeyOf(o),
-                                  short: `Buy ${o.buyQty} get ${o.giveQty} · ${o.giveItemCode === p.sapItemCode ? "same item" : o.giveItemCode}`,
+                                  short: `Buy ${num(o.buyQty)} get ${num(o.giveQty)} · ${o.giveItemCode === p.sapItemCode ? "same item" : o.giveItemCode}`,
                                   full: `${o.giveItemCode === p.sapItemCode ? "Same item" : o.giveItemName || o.giveItemCode} — ${o.name || o.code || ""}`,
                                 }))}
                               />
@@ -1385,7 +1386,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                 </optgroup>
                               ))}
                             </select>
-                            {!foc && focOrder && <span style={{ ...hint, marginTop: 0, alignSelf: "center" }}>FOC Price 0₫ · Reason optional (a FOC Reason {FOC_CODES_TEXT} values the line at Base Price)</span>}
+                            {!foc && focOrder && <span style={{ ...hint, marginTop: 0, alignSelf: "center" }}>FOC Price 0 · Reason optional (a FOC Reason {FOC_CODES_TEXT} values the line at Base Price)</span>}
                             {foc && <>
                               <label style={{ ...hint, marginTop: 0 }}>FOC Price
                                 <AmountInput value={focPrice} disabled={!!reasonLocked} onChange={(v) => updateLine(line.uid, { focPrice: v, focTotal: null })}
@@ -1399,11 +1400,11 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                           </div>
                         )}
                         {extraQty > 0 && (
-                          <div style={{ ...hint, marginTop: 6, color: "#047857" }}>🎁 Gift: {itemName(p)} × {num(extraQty)} {p.uom} (0₫)</div>
+                          <div style={{ ...hint, marginTop: 6, color: "#047857" }}>🎁 Gift: {itemName(p)} × {num(extraQty)} {p.uom} (0)</div>
                         )}
                         {freeQty > 0 && giveaway && (
                           <div style={{ ...hint, marginTop: 6, color: "#047857" }}>
-                            🎁 Gift: {giftSame ? itemName(p) : giveaway.giveItemName || giveaway.giveItemCode} × {num(freeQty)} (0₫)
+                            🎁 Gift: {giftSame ? itemName(p) : giveaway.giveItemName || giveaway.giveItemCode} × {num(freeQty)} (0)
                           </div>
                         )}
                       </div>
@@ -1472,7 +1473,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                     onChange={(key) => updateLine(line.uid, { promotionCode: key || null })}
                                     options={p.promotionOptions.map((o) => ({
                                       key: o.code ?? "",
-                                      short: `${o.code ?? "—"} · ${Number(o.pct)}%${promoMinLabel(o)}`,
+                                      short: `${o.code ?? "—"} · ${num(o.pct)}%${promoMinLabel(o)}`,
                                       full: o.name || o.code || "",
                                     }))}
                                   />
@@ -1484,7 +1485,7 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                                     onChange={(key) => updateLine(line.uid, { giveawayKey: key })}
                                     options={p.giveawayOptions.map((o) => ({
                                       key: giveawayKeyOf(o),
-                                      short: `Buy ${o.buyQty} get ${o.giveQty} · ${o.giveItemCode === p.sapItemCode ? "same item" : o.giveItemCode}`,
+                                      short: `Buy ${num(o.buyQty)} get ${num(o.giveQty)} · ${o.giveItemCode === p.sapItemCode ? "same item" : o.giveItemCode}`,
                                       full: `${o.giveItemCode === p.sapItemCode ? "Same item" : o.giveItemName || o.giveItemCode} — ${o.name || o.code || ""}`,
                                     }))}
                                   />
@@ -1574,10 +1575,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <td style={num_}></td>
                             <td style={num_}>{num(extraQty)}</td>
                             <td style={td}>{p.uom}</td>
-                            <td style={num_}>0₫</td>
+                            <td style={num_}>0</td>
                             {!showFoc && <><td style={num_}></td><td style={num_}></td><td style={num_}></td></>}
-                            <td style={num_}>0₫</td>
-                            <td style={num_}>0₫</td>
+                            <td style={num_}>0</td>
+                            <td style={num_}>0</td>
                             {showFoc && <><td style={td}></td><td style={num_}></td><td style={num_}></td></>}
                             <td style={td}></td>
                           </tr>
@@ -1599,10 +1600,10 @@ export default function SelfCreateOrderDialog({ locale, onClose, onCreated, init
                             <td style={num_}></td>
                             <td style={num_}>{num(freeQty)}</td>
                             <td style={td}>{p.uom}</td>
-                            <td style={num_}>0₫</td>
+                            <td style={num_}>0</td>
                             {!showFoc && <><td style={num_}></td><td style={num_}></td><td style={num_}></td></>}
-                            <td style={num_}>0₫</td>
-                            <td style={num_}>0₫</td>
+                            <td style={num_}>0</td>
+                            <td style={num_}>0</td>
                             {showFoc && <><td style={td}></td><td style={num_}></td><td style={num_}></td></>}
                             <td style={td}></td>
                           </tr>
@@ -1833,7 +1834,7 @@ function ImportProgramPrompt({ choice, onChange, onCancel, onApply }: {
                     <span style={{ ...label, marginBottom: 0 }}>🏷 Promotion discount</span>
                     <select value={split.promotionCode ?? ""} onChange={(e) => onChange(p.sapItemCode, { promotionCode: e.target.value || null })}
                       style={{ ...styles.input, padding: "0.25rem 0.5rem" }}>
-                      {p.promotionOptions.map((o) => <option key={o.code ?? ""} value={o.code ?? ""}>{o.code ?? "—"} · {Number(o.pct)}%{promoMinLabel(o)} {o.name ?? ""}</option>)}
+                      {p.promotionOptions.map((o) => <option key={o.code ?? ""} value={o.code ?? ""}>{o.code ?? "—"} · {num(o.pct)}%{promoMinLabel(o)} {o.name ?? ""}</option>)}
                     </select>
                   </label>
                 )}
@@ -1860,7 +1861,7 @@ function ImportProgramPrompt({ choice, onChange, onCancel, onApply }: {
                           <tr key={key} onClick={() => pick(p, split, key)} style={{ cursor: "pointer", background: q > 0 ? "rgba(43,188,179,0.10)" : undefined }}>
                             <td style={cell}>{radio(p, split, key, q > 0)}</td>
                             <td style={cell}>
-                              <b>Buy {o.buyQty} get {o.giveQty} · {same ? "same item" : o.giveItemCode}</b>{prioBadge(o.priority)}
+                              <b>Buy {num(o.buyQty)} get {num(o.giveQty)} · {same ? "same item" : o.giveItemCode}</b>{prioBadge(o.priority)}
                               <div style={{ ...hint, marginTop: 0 }}>{same ? "" : `${o.giveItemName ?? ""} — `}{o.name || o.code}</div>
                             </td>
                             <td style={{ ...cell, color: free + extraFree > 0 ? "#059669" : "var(--text-tertiary, #94A3B8)", fontWeight: 700, whiteSpace: "nowrap" }}>
@@ -1883,7 +1884,7 @@ function ImportProgramPrompt({ choice, onChange, onCancel, onApply }: {
                           <tr key={key} onClick={() => pick(p, split, key)} style={{ cursor: "pointer", background: q > 0 ? "rgba(43,188,179,0.10)" : undefined }}>
                             <td style={cell}>{radio(p, split, key, q > 0)}</td>
                             <td style={cell}>
-                              <b>{o.code ?? "—"} · {Number(o.pct)}%{promoMinLabel(o)}</b>{prioBadge(o.priority)}
+                              <b>{o.code ?? "—"} · {num(o.pct)}%{promoMinLabel(o)}</b>{prioBadge(o.priority)}
                               <div style={{ ...hint, marginTop: 0 }}>{o.name}</div>
                             </td>
                             <td style={{ ...cell, color: free > 0 ? "#059669" : "var(--text-tertiary, #94A3B8)", fontWeight: 700, whiteSpace: "nowrap" }}>

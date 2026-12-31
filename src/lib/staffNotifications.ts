@@ -1,3 +1,5 @@
+import { fmtAmount } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import { query, queryOne } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { homePathForKind, type RoleKind } from "@/lib/auth/adminSession";
@@ -183,6 +185,7 @@ export async function notifyArApprovalNeeded(arDocId: number, waitingFor: string
   docNo: string; cardCode: string; cardName: string | null; total: number; stage?: string | null; actor?: string | null; reason?: string | null; excludeAdminId?: number | null;
 }): Promise<number> {
   const recipients = await staffForSapUsers(waitingFor);
+  await getThousandSeparator();
   const companyId = getCompanyId();
   let count = 0;
   for (const r of recipients) {
@@ -196,7 +199,7 @@ export async function notifyArApprovalNeeded(arDocId: number, waitingFor: string
     await query(
       `INSERT INTO staff_notifications (company_id, admin_user_id, kind, title, body, url, actor_label) VALUES (?, ?, 'ar_approval_request', ?, ?, ?, ?)`,
       [companyId, r.id, `AR Invoice ${f.docNo} waits for your approval`.slice(0, 255),
-        [`${f.cardCode}${f.cardName ? ` · ${f.cardName}` : ""}`, `${Math.round(f.total).toLocaleString("en-US")} VND`, f.stage && `Stage ${f.stage}`, f.reason, f.actor && `By ${f.actor}`].filter(Boolean).join(" — "),
+        [`${f.cardCode}${f.cardName ? ` · ${f.cardName}` : ""}`, `${fmtAmount(f.total)}`, f.stage && `Stage ${f.stage}`, f.reason, f.actor && `By ${f.actor}`].filter(Boolean).join(" — "),
         url, f.actor?.slice(0, 255) ?? null]
     );
     count++;

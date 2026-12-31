@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useRef } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import ProductCard from "@/components/product/ProductCard";
@@ -243,7 +244,7 @@ export default function HomePage() {
               fontSize: "var(--text-sm)",
               color: "var(--text-tertiary)",
             }}>
-              {total} {locale === "vi" ? "sản phẩm" : "products"}
+              {fmtNum(total)} {locale === "vi" ? "sản phẩm" : "products"}
             </span>
           </div>
         </div>

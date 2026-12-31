@@ -124,7 +124,7 @@ export function cartPromoFields(options: PromotionOption[], pickedCode?: string 
 }
 
 /** "from 200" label for a minimum-quantity program, else "". */
-export const promoMinLabel = (o: { minQty?: number | null }) => (o.minQty ? ` · from ${o.minQty}` : "");
+export const promoMinLabel = (o: { minQty?: number | null }) => (o.minQty ? ` · from ${fmtNum(o.minQty)}` : "");
 
 export interface ProductWithPricing extends Product {
   /** The customer's price-list (channel) price before Period Discount — the default FOC Price of a FOC line. */
@@ -183,4 +183,5 @@ export interface ProductListResponse {
   total: number;
   page: number;
   totalPages: number;
-}
+}import { fmtNum } from "@/lib/numberFormat";
+

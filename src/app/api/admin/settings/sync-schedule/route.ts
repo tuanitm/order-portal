@@ -4,6 +4,8 @@ import { requireAdminPermission } from "@/lib/auth/adminSession";
 import { queryOne, query } from "@/lib/db/connection";
 import { getCompanyId } from "@/lib/config";
 import { audited } from "@/lib/auditLog";
+import { isThousandSeparator } from "@/lib/numberFormat";
+import { getThousandSeparator, invalidateThousandSeparator } from "@/lib/numberFormatServer";
 import {
   getSyncGroupSchedules, saveSyncGroupSchedule, syncGroupTableReady, SYNC_GROUPS,
   SYNC_INTERVAL_MIN_HOURS, SYNC_INTERVAL_MAX_HOURS, type SyncGroupKey,
@@ -25,6 +27,8 @@ interface SyncScheduleRow {
   foc_customers?: string | null;
   /** "FOC fixed reason" — "OTIC0101=302001, …" (scripts/migrate_order_foc.mjs). */
   foc_fixed_reason?: string | null;
+  /** "Number thousand separator" — absent until scripts/migrate_thousand_separator.mjs has run (= ","). */
+  thousand_separator?: string | null;
   last_run_at: string | null;
   last_run_status: "success" | "partial" | "failed" | null;
   last_run_summary: string | null;
@@ -49,7 +53,13 @@ async function PATCHHandler(request: NextRequest) {
   if (guard.response) return guard.response;
 
   const body = await request.json();
-  const { isEnabled, intervalHours, postSoMode, soApprovalRequired, soApprovalFromDate, allowBackDate, allowSellingExpired, focCustomers, focFixedReason, groups } = body;
+  const { isEnabled, intervalHours, postSoMode, soApprovalRequired, soApprovalFromDate, allowBackDate, allowSellingExpired, focCustomers, focFixedReason, groups, thousandSeparator } = body;
+
+  // "Number thousand separator": System Admin only (checked before anything is saved).
+  if (thousandSeparator !== undefined) {
+    if (!guard.session.isSuperAdmin) return NextResponse.json({ error: "Only System Admin can change the number thousand separator" }, { status: 403 });
+    if (!isThousandSeparator(thousandSeparator)) return NextResponse.json({ error: "Number thousand separator must be a comma, dot, space or apostrophe" }, { status: 400 });
+  }
 
   // Per-group sync schedule: [{ key, isEnabled, intervalHours }]
   if (groups !== undefined) {
@@ -109,6 +119,15 @@ async function PATCHHandler(request: NextRequest) {
   // SO Approval: only Sales Orders with DocDate on/after this date are listed (empty = all).
   if (soApprovalFromDate !== undefined) {
     await query(`UPDATE sync_schedule_settings SET so_approval_from_date = ? WHERE company_id = ?`, [soApprovalFromDate || null, companyId]);
+  }
+  if (thousandSeparator !== undefined) {
+    try {
+      await query(`UPDATE sync_schedule_settings SET thousand_separator = ? WHERE company_id = ?`, [thousandSeparator, companyId]);
+    } catch {
+      return NextResponse.json({ error: "\"Number thousand separator\" needs a database update first: node scripts/migrate_thousand_separator.mjs --apply" }, { status: 409 });
+    }
+    invalidateThousandSeparator();
+    await getThousandSeparator();
   }
   // "SO AR RR back date": off = SO / AR Invoice / Return Request dates can't be before today.
   if (typeof allowBackDate === "boolean") {

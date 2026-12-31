@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { NewBadge, NOTIFICATIONS_EVENT } from "../StaffInbox";
 import { useLocale } from "next-intl";
@@ -34,7 +35,7 @@ interface Order {
 
 
 function formatPrice(v: string) {
-  return new Intl.NumberFormat("vi-VN").format(Number(v)) + "₫";
+  return fmtNum(v);
 }
 
 const inputStyle: React.CSSProperties = {
@@ -126,7 +127,7 @@ export default function AdminOrdersPage() {
         <div style={styles.header}>
           <div>
             <h1 style={styles.title}>Orders</h1>
-            <p style={styles.subtitle}>{total} order{total !== 1 ? "s" : ""}{hasFilters ? " matching filters" : ""}.</p>
+            <p style={styles.subtitle}>{fmtNum(total)} order{total !== 1 ? "s" : ""}{hasFilters ? " matching filters" : ""}.</p>
           </div>
         </div>
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { styles, btn } from "../adminUi";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -49,7 +50,7 @@ const dmy = (s: string | null) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.s
 const statusColor = (st: string) => (st === "NORMAL" ? "#059669" : st === "CẬN DATE" ? "#B45309" : "#DC2626");
 
 function fmt(val: number): string {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }).format(val);
+  return fmtNum(val);
 }
 
 const shelfLifeColor = (pct: number) => (pct < 33 ? "#DC2626" : pct < 66 ? "#B45309" : "#059669");
@@ -248,7 +249,7 @@ export default function InventoryPage() {
           />
 
           <span style={{ fontSize: "0.8125rem", color: "var(--text-secondary, #64748B)", whiteSpace: "nowrap" }}>
-            {total.toLocaleString()} row{total !== 1 ? "s" : ""}
+            {fmtNum(total)} row{total !== 1 ? "s" : ""}
           </span>
 
           <button
@@ -307,7 +308,7 @@ export default function InventoryPage() {
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem 0.75rem", marginTop: "0.5rem", fontSize: "0.75rem", fontFamily: "monospace" }}>
                         {item.batches.map((b, i) => (
                           <span key={i} title={b.batch ?? undefined}>
-                            <span style={{ color: b.pct != null ? shelfLifeColor(b.pct) : undefined, fontWeight: 700 }}>{b.pct != null ? `${b.pct}%` : "—"}</span>
+                            <span style={{ color: b.pct != null ? shelfLifeColor(b.pct) : undefined, fontWeight: 700 }}>{b.pct != null ? `${fmt(b.pct)}%` : "—"}</span>
                             <span style={{ color: "var(--text-tertiary, #94A3B8)" }}> × </span>{fmt(b.qty)}
                           </span>
                         ))}
@@ -355,7 +356,7 @@ export default function InventoryPage() {
                         <td
                           style={{ ...styles.td, textAlign: "right", fontFamily: "monospace", whiteSpace: "nowrap" }}
                           title={item.batches.length
-                            ? item.batches.map((b) => `${b.batch ?? "(no batch no.)"}: ${b.pct}% — qty ${fmt(b.qty)}`).join("\n")
+                            ? item.batches.map((b) => `${b.batch ?? "(no batch no.)"}: ${b.pct != null ? fmt(b.pct) : "—"}% — qty ${fmt(b.qty)}`).join("\n")
                             : "No dated batches"}
                         >
                           {sl === null ? (
@@ -364,7 +365,7 @@ export default function InventoryPage() {
                             // One line per batch (lowest shelf life first): "29.3% × 33".
                             item.batches.map((b, i) => (
                               <div key={i} style={{ lineHeight: 1.45 }}>
-                                <span style={{ color: b.pct != null ? shelfLifeColor(b.pct) : undefined, fontWeight: 700 }}>{b.pct != null ? `${b.pct}%` : "—"}</span>
+                                <span style={{ color: b.pct != null ? shelfLifeColor(b.pct) : undefined, fontWeight: 700 }}>{b.pct != null ? `${fmt(b.pct)}%` : "—"}</span>
                                 <span style={{ color: "var(--text-tertiary, #94A3B8)" }}> × </span>
                                 <span>{fmt(b.qty)}</span>
                               </div>
@@ -477,7 +478,7 @@ function BatchTable({ items, warehouseName }: { items: StockRow[]; warehouseName
                   <td style={{ ...td, fontFamily: "monospace" }}>{b?.lot ?? ""}</td>
                   <td style={td}>{dmy(b?.mnfDate ?? null)}</td>
                   <td style={td}>{dmy(b?.expDate ?? null)}</td>
-                  <td style={{ ...numTd, fontWeight: 700, color: b?.pct != null ? shelfLifeColor(b.pct) : undefined }}>{b?.pct != null ? `${b.pct.toFixed(2)}%` : ""}</td>
+                  <td style={{ ...numTd, fontWeight: 700, color: b?.pct != null ? shelfLifeColor(b.pct) : undefined }}>{b?.pct != null ? `${fmtNum(b.pct, { minDecimals: 2, maxDecimals: 2 })}%` : ""}</td>
                   <td style={{ ...td, fontWeight: 700, fontSize: "0.75rem", color: b ? statusColor(b.status) : undefined }}>{b?.status ?? ""}</td>
                   <td style={{ ...numTd, fontWeight: 700 }}>{fmt(qty)}</td>
                   {BUCKETS.map((k) => {

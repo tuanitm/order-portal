@@ -1,3 +1,5 @@
+import { fmtNum } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import type { AdminSession } from "@/lib/auth/adminSession";
 import { getCompanyId } from "@/lib/config";
 import { queryOne } from "@/lib/db/connection";
@@ -16,7 +18,7 @@ import { ArError, getVatGroups, prepareArInvoice, saveArInvoice, type ArInvoiceI
  *
  * Per line: Total (excl. VAT) blank → Qty × Unit price × (1 − Disc %);
  * Unit price blank but Total given → price worked back from the total;
- * both given and they disagree by more than 1 ₫ → error. VAT accepts a VAT
+ * both given and they disagree by more than 1 VND → error. VAT accepts a VAT
  * group code (S08) or a rate (8, 8%, 0.08); blank → the item's own VAT group.
  *
  * Each invoice runs through the same checks as Save on New AR Invoice
@@ -87,6 +89,7 @@ export async function importArInvoices(
   session: AdminSession,
   input: { docDate: string; dueDate: string; rows: ArImportRow[]; dryRun: boolean }
 ): Promise<{ invoices: ArImportResult[]; created: number }> {
+  await getThousandSeparator();
   const groups = new Map<string, ArImportRow[]>();
   for (const r of input.rows ?? []) {
     const code = String(r.cardCode ?? "").trim();
@@ -134,7 +137,7 @@ export async function importArInvoices(
       if (!Number.isFinite(unitPrice) || unitPrice < 0) { res.errors.push(`${at}: Unit price must be 0 or more (a decrease is a negative Qty, e.g. −1)`); continue; }
       const computed = Math.round(quantity * unitPrice * (1 - disc / 100));
       if (total !== null && Math.abs(computed - total) > 1) {
-        res.errors.push(`${at}: Total (excl. VAT) ${total.toLocaleString("en-US")} ≠ Qty × Unit price × (1 − Disc %) = ${computed.toLocaleString("en-US")} — leave Total empty to calculate it`);
+        res.errors.push(`${at}: Total (excl. VAT) ${fmtNum(total)} ≠ Qty × Unit price × (1 − Disc %) = ${fmtNum(computed)} — leave Total empty to calculate it`);
         continue;
       }
       const vat = vatCodeOf(r.vat, vatCodes);

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { styles, btn, Badge, BackLink } from "../../../admin/adminUi";
@@ -175,8 +176,8 @@ function PromotionModal({ docEntry, code, onClose }: { docEntry: number; code: s
                   {shown.map((r, i) => (
                     <tr key={i} style={r.forCustomer ? undefined : { color: "var(--text-tertiary, #94A3B8)" }}>
                       <td style={td}><span style={{ fontFamily: "monospace", fontWeight: 600 }}>{r.sellingItem ?? r.sellingGroup ?? "—"}</span>{r.sellingItemName && <div style={{ fontSize: "0.72rem" }}>{r.sellingItemName}</div>}</td>
-                      <td style={{ ...td, textAlign: "right" }}>{r.discPct !== null ? `${Number(r.discPct)}%` : "—"}</td>
-                      <td style={{ ...td, whiteSpace: "nowrap" }}>{r.buyQty && r.giveQty ? `Buy ${Number(r.buyQty)} get ${Number(r.giveQty)}` : r.buyQty && r.buyQty > 1 ? `from ${Number(r.buyQty)}` : "—"}</td>
+                      <td style={{ ...td, textAlign: "right" }}>{r.discPct !== null ? `${fmtNum(r.discPct, { maxDecimals: 4 })}%` : "—"}</td>
+                      <td style={{ ...td, whiteSpace: "nowrap" }}>{r.buyQty && r.giveQty ? `Buy ${fmtNum(r.buyQty)} get ${fmtNum(r.giveQty)}` : r.buyQty && r.buyQty > 1 ? `from ${fmtNum(r.buyQty)}` : "—"}</td>
                       <td style={td}>{r.givingItem ? <><span aria-hidden>🎁 </span><span style={{ fontFamily: "monospace", fontWeight: 600 }}>{r.givingItem}</span>{r.givingItemName && <div style={{ fontSize: "0.72rem" }}>{r.givingItemName}</div>}</> : "—"}</td>
                       <td style={{ ...td, whiteSpace: "nowrap" }}>{dmy(r.beginDate)} → {r.endDate ? dmy(r.endDate) : "no end"}</td>
                       <td style={td} title={r.targets.join("\n")}>{r.forCustomer ? <Badge label="This customer" tone="success" /> : null} {r.targets.slice(0, 2).join(", ")}{r.targets.length > 2 ? ` +${r.targets.length - 2}` : ""}</td>
@@ -225,12 +226,12 @@ function OrderLinesTable({ lines, docEntry }: { lines: OrderLine[]; docEntry: nu
   };
   const right = (c: string) => !["Item Code", "Item Name", "Uom", "PM Code", "Reason"].includes(c);
   const dash = <span style={{ color: "var(--text-tertiary, #94A3B8)" }}>—</span>;
-  const pct = (v: number) => (v ? `${Number(v.toFixed(2))}%` : dash);
+  const pct = (v: number) => (v ? `${fmtNum(v, { maxDecimals: 2 })}%` : dash);
   const cell = (l: OrderLine, c: string): ReactNode => {
     switch (c) {
       case "Item Code": return <span style={{ fontFamily: "monospace", fontWeight: 600, paddingLeft: l.gift ? 14 : 0 }}>{l.gift ? "↳ " : ""}{l.item}</span>;
       case "Item Name": return <>{l.gift && <span aria-hidden>🎁 </span>}{l.name}{l.gift && <span style={{ marginLeft: 6 }}><Badge label="FREE" tone="success" /></span>}</>;
-      case "Qty": return l.qty;
+      case "Qty": return fmtNum(l.qty);
       case "Uom": return l.uom;
       case "Base Price": return money(l.basePrice);
       case "STD Disc %": return pct(l.stdPct);
@@ -288,7 +289,7 @@ function OrderLinesTable({ lines, docEntry }: { lines: OrderLine[]; docEntry: nu
   );
 }
 
-const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : Math.round(v).toLocaleString("en-US"));
+const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : fmtAmount(v));
 const STATUS_META: Record<CheckStatus, { label: string; color: string; bg: string; icon: string }> = {
   pass: { label: "Pass", color: "#047857", bg: "#D1FAE5", icon: "✓" },
   warn: { label: "Review", color: "#B45309", bg: "#FEF3C7", icon: "!" },

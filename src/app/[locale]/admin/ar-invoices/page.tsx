@@ -77,8 +77,8 @@ export default function ArInvoicesPage() {
     if (!targets.length) return;
     const total = targets.reduce((t, r) => t + Number(r.doc_total), 0);
     if (!confirm(`AR Approve ${targets.length} AR Invoice${targets.length > 1 ? "s" : ""} as SAP user ${sapUser ?? "(yours)"}?\n\n`
-      + targets.slice(0, 12).map((r) => `• ${label(r)} — ${r.sap_card_code} — ${money(r.doc_total)} ₫`).join("\n")
-      + (targets.length > 12 ? `\n… and ${targets.length - 12} more` : "") + `\n\nTotal ${money(total)} ₫. After the last stage SAP adds the invoice.`)) return;
+      + targets.slice(0, 12).map((r) => `• ${label(r)} — ${r.sap_card_code} — ${money(r.doc_total)}`).join("\n")
+      + (targets.length > 12 ? `\n… and ${targets.length - 12} more` : "") + `\n\nTotal ${money(total)}. After the last stage SAP adds the invoice.`)) return;
     setApproving(true);
     const ok: string[] = [], failed: string[] = [];
     for (const r of targets) {

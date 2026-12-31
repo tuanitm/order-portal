@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { Link } from "@/i18n/navigation";
@@ -21,7 +22,7 @@ interface OrderSummary {
 }
 
 function formatPrice(amount: number): string {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(amount) + "₫";
+  return fmtAmount(amount);
 }
 
 function formatDate(dateString: string, locale: string): string {

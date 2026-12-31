@@ -1,3 +1,5 @@
+import { fmtNum } from "@/lib/numberFormat";
+import { getThousandSeparator } from "@/lib/numberFormatServer";
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { requireAdminPermission } from "@/lib/auth/adminSession";
@@ -102,6 +104,7 @@ export async function GET(request: NextRequest) {
   const batchView = sp.get("view") === "batch";
 
   // ── Which warehouses this admin can see (Admin Users → Warehouse) ─────
+  await getThousandSeparator(); // for the Excel batch text
   const warehouseRows = await getAdminWarehouses(guard.session);
 
   if (warehouseRows.length === 0) {
@@ -238,7 +241,7 @@ function inventoryExcel(items: ExcelItem[], warehouses: { code: string; name: st
   const body = items.map((r, i) => [
     i + 1, r.item_code, r.item_name ?? "", r.whs_code, r.whs_name ?? whsName.get(r.whs_code) ?? "", r.uom ?? "",
     r.shelf_life_pct, Number(r.on_hand), Number(r.committed), Number(r.available),
-    r.batches.map((b) => `${b.pct ?? "—"}% × ${b.qty}`).join("; "),
+    r.batches.map((b) => `${fmtNum(b.pct) || "—"}% × ${fmtNum(b.qty)}`).join("; "),
   ]);
   const ws = XLSX.utils.aoa_to_sheet([["Inventory (SAP QRM_Inventory by Warehouse)"], [filtersLine(warehouses, selected, search)], [], head, ...body]);
   ws["!cols"] = [{ wch: 6 }, { wch: 14 }, { wch: 48 }, { wch: 10 }, { wch: 24 }, { wch: 7 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 50 }];

@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, fmtNum } from "@/lib/numberFormat";
 import { useState, useEffect, useCallback, useRef, Fragment } from "react";
 import { useParams } from "next/navigation";
 import { styles, btn, Badge, BackLink, SyncButton, ORDER_STATUS_LABELS, orderStatusDisplay } from "../../adminUi";
@@ -115,7 +116,7 @@ interface OrderMessage {
 }
 
 function formatPrice(v: string) {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(Number(v)) + "₫";
+  return fmtAmount(v);
 }
 
 /** Format a discount % value to exactly 4 decimal places.
@@ -123,11 +124,11 @@ function formatPrice(v: string) {
 function formatDisc(v: string | null | undefined): string | null {
   const n = Number(v);
   if (!v || isNaN(n) || n <= 0) return null;
-  return n.toFixed(4) + "%";
+  return fmtNum(n, { minDecimals: 4, maxDecimals: 4 }) + "%";
 }
 
 function formatQty(v: number) {
-  return new Intl.NumberFormat("vi-VN").format(v);
+  return fmtNum(v);
 }
 
 /**
